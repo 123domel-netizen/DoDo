@@ -322,8 +322,10 @@ export function buildCrewWorkReport(input: {
     row.equipmentHours = roundHours(row.equipmentHours);
   }
 
-  const sortHours = (a: { laborHours: number }, b: { laborHours: number }) =>
-    b.laborHours - a.laborHours || a.label.localeCompare(b.label, "pl");
+  const sortHours = (
+    a: { laborHours: number; label: string },
+    b: { laborHours: number; label: string },
+  ) => b.laborHours - a.laborHours || a.label.localeCompare(b.label, "pl");
 
   return {
     start: input.start,
