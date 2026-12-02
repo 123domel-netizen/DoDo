@@ -87,6 +87,14 @@ describe("upsertMessageInList", () => {
     expect(list.map((m) => m.id)).toEqual(["a", "b", "c"]);
   });
 
+  it("przy identycznym createdAt porządkuje po id jak zapytanie Supabase", () => {
+    const a = msg({ id: "a", createdAt: "2026-07-17T10:00:00.000Z" });
+    const c = msg({ id: "c", createdAt: "2026-07-17T10:00:00.000Z" });
+    const b = msg({ id: "b", createdAt: "2026-07-17T10:00:00.000Z" });
+    const list = upsertMessageInList(upsertMessageInList([a], c), b);
+    expect(list.map((m) => m.id)).toEqual(["a", "b", "c"]);
+  });
+
   it("podmienia po id zachowując znane links/attachments", () => {
     const original = msg({
       id: "a",
