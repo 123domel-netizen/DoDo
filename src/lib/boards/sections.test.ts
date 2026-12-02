@@ -12,6 +12,7 @@ import {
   isSnoozed,
   nextSnoozeWake,
   normalizeBoardName,
+  displayTopicCode,
   normalizeTopicCode,
   normalizeTopicLocality,
   normalizeTopicTitle,
@@ -334,6 +335,16 @@ describe("kod tematu i widoczne powiązania", () => {
     expect(normalizeTopicCode("  N01  ")).toBe("N01");
     expect(normalizeTopicCode("   ")).toBeNull();
     expect(normalizeTopicCode("x".repeat(20))?.length).toBe(16);
+  });
+
+  it("displayTopicCode: podtemat = kod nadrzędnego, plus własny po myślniku", () => {
+    const parent = { code: "N01" };
+    expect(displayTopicCode({ code: "A", parentId: null }, parent)).toBe("A");
+    expect(displayTopicCode({ code: null, parentId: null }, parent)).toBeNull();
+    expect(displayTopicCode({ code: "A", parentId: "p" }, parent)).toBe("N01-A");
+    expect(displayTopicCode({ code: null, parentId: "p" }, parent)).toBe("N01");
+    expect(displayTopicCode({ code: "A", parentId: "p" }, { code: null })).toBe("A");
+    expect(displayTopicCode({ code: null, parentId: "p" }, { code: null })).toBeNull();
   });
 
   it("normalizeTopicLocality: trim, max 80, pusty → null", () => {

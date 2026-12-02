@@ -22,6 +22,7 @@ import { useTopicActions } from "@/components/boards/topicActions";
 import { topicConversationEntry } from "@/lib/boards/entry";
 import {
   deletedTopicItemIds,
+  displayTopicCode,
   isSnoozed,
   normalizeTopicCode,
   normalizeTopicLocality,
@@ -65,6 +66,11 @@ function EditableCode({ topic }: { topic: BoardTopic }) {
   const actions = useTopicActions(topic);
   const [editing, setEditing] = useState(false);
   const [value, setValue] = useState(topic.code ?? "");
+  const parent = useBoardsStore((s) => {
+    if (!topic.parentId) return null;
+    return (s.topicsByBoard[topic.boardId] ?? []).find((t) => t.id === topic.parentId) ?? null;
+  });
+  const shown = displayTopicCode(topic, parent);
 
   useEffect(() => {
     if (!editing) setValue(topic.code ?? "");
@@ -83,34 +89,44 @@ function EditableCode({ topic }: { topic: BoardTopic }) {
         type="button"
         onClick={() => setEditing(true)}
         className={`shrink-0 rounded px-0.5 py-px font-mono text-[12px] tabular-nums transition hover:bg-surface-raised ${
-          topic.code ? "text-ink-light" : "text-ink-faint"
+          shown ? "text-ink-light" : "text-ink-faint"
         }`}
-        title="Kliknij, aby nadać kod (np. N01)"
+        title={
+          topic.parentId
+            ? "Kod podtematu: kod nadrzędnego, plus własny jeśli jest"
+            : "Kliknij, aby nadać kod (np. N01)"
+        }
       >
-        {topic.code ?? "Kod"}
+        {shown ?? "Kod"}
       </button>
     );
   }
+  const parentPrefix = topic.parentId ? (parent?.code ?? "").trim() : "";
   return (
-    <input
-      autoFocus
-      value={value}
-      maxLength={TOPIC_CODE_MAX}
-      onChange={(e) => setValue(e.target.value)}
-      onBlur={commit}
-      onKeyDown={(e) => {
-        if (e.key === "Enter") {
-          e.preventDefault();
-          commit();
-        } else if (e.key === "Escape") {
-          setValue(topic.code ?? "");
-          setEditing(false);
-        }
-      }}
-      placeholder="N01"
-      aria-label="Kod tematu"
-      className="w-14 shrink-0 rounded border border-accent bg-surface-raised px-1 py-px font-mono text-[12px] tabular-nums text-ink outline-none"
-    />
+    <span className="inline-flex shrink-0 items-baseline">
+      {parentPrefix ? (
+        <span className="font-mono text-[12px] tabular-nums text-ink-faint">{parentPrefix}-</span>
+      ) : null}
+      <input
+        autoFocus
+        value={value}
+        maxLength={TOPIC_CODE_MAX}
+        onChange={(e) => setValue(e.target.value)}
+        onBlur={commit}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            commit();
+          } else if (e.key === "Escape") {
+            setValue(topic.code ?? "");
+            setEditing(false);
+          }
+        }}
+        placeholder={parentPrefix ? "A" : "N01"}
+        aria-label={topic.parentId ? "Kod podtematu" : "Kod tematu"}
+        className="w-14 shrink-0 rounded border border-accent bg-surface-raised px-1 py-px font-mono text-[12px] tabular-nums text-ink outline-none"
+      />
+    </span>
   );
 }
 

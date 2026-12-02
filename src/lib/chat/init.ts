@@ -1228,7 +1228,19 @@ export async function deleteChatMessage(msg: ChatMessage) {
     return;
   }
   if (!st.userId) return;
-  st.markMessageState({ ...msg, deletedAt: new Date().toISOString() });
+  const deletedAt = new Date().toISOString();
+  st.markMessageState({ ...msg, deletedAt });
+  const mirrors = Object.values(st.messagesByConv).flatMap((list) =>
+    list.filter(
+      (m) =>
+        !m.deletedAt &&
+        m.payload?.boardMirror?.role === "reply" &&
+        m.payload.boardMirror.sourceMessageId === msg.id,
+    ),
+  );
+  for (const mirror of mirrors) {
+    useChatStore.getState().markMessageState({ ...mirror, deletedAt });
+  }
   const { error } = await api.softDeleteMessage(msg.id, st.userId);
   if (error) {
     console.warn("[chat] delete failed:", error);

@@ -18,6 +18,7 @@ import { BoardTopicViewMenu } from "@/components/boards/BoardTopicViewMenu";
 import { FieldValueChips, TopicFieldEditor } from "@/components/boards/TopicFieldEditor";
 import { useTopicActions } from "@/components/boards/topicActions";
 import {
+  displayTopicCode,
   effectiveUnread,
   commentPreviewText,
   formatTopicTime,
@@ -552,6 +553,11 @@ export function TopicRow({
   const actions = useTopicActions(topic);
 
   const unread = active ? 0 : effectiveUnread(topic, readAt);
+  const parentTopic = useBoardsStore((s) => {
+    if (!topic.parentId) return null;
+    return (s.topicsByBoard[topic.boardId] ?? []).find((t) => t.id === topic.parentId) ?? null;
+  });
+  const shownCode = displayTopicCode(topic, parentTopic);
   const local = Boolean(topic.sendState);
   const preview = topic.lastComment ? commentPreviewText(topic.lastComment) : "";
   const who = topic.lastComment ? authorLabel(board, topic.lastComment.authorUserId, myUserId) : "";
@@ -659,11 +665,11 @@ export function TopicRow({
                 /
               </span>
             ) : null}
-            {topic.code && (
+            {shownCode ? (
               <span className="shrink-0 font-mono text-[11px] tabular-nums text-ink-faint">
-                {topic.code}
+                {shownCode}
               </span>
-            )}
+            ) : null}
             <span
               className={`min-w-0 truncate text-[13px] leading-snug ${
                 unread > 0 ? "font-semibold text-ink" : muted ? "text-ink-light" : "text-ink"

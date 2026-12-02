@@ -1,4 +1,4 @@
-import { byCodeAsc, byPositionAsc } from "@/lib/boards/sections";
+import { byCodeAsc, byPositionAsc, displayTopicCode } from "@/lib/boards/sections";
 import type {
   BoardDefaultTopicView,
   BoardField,
@@ -399,11 +399,15 @@ export function filterTopicsByTextQuery(
   const locality = foldSearchText(query.locality ?? "");
   if (!code && !title && !locality) return topics;
 
+  const byId = new Map(topics.map((t) => [t.id, t]));
   return topics.filter((t) => {
-    if (code && !foldSearchText(t.code ?? "").includes(code)) return false;
+    const parent = t.parentId ? byId.get(t.parentId) : undefined;
+    const shown = displayTopicCode(t, parent);
+    const codeHay = foldSearchText(`${t.code ?? ""} ${shown ?? ""}`);
+    if (code && !codeHay.includes(code)) return false;
     if (locality && !foldSearchText(t.locality ?? "").includes(locality)) return false;
     if (title) {
-      const hay = foldSearchText(`${t.title} ${t.code ?? ""} ${t.locality ?? ""}`);
+      const hay = foldSearchText(`${t.title} ${t.code ?? ""} ${shown ?? ""} ${t.locality ?? ""}`);
       if (!hay.includes(title)) return false;
     }
     return true;

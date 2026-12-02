@@ -6,6 +6,7 @@ import {
   findSelfNotesEntry,
   groupThreadAnnotations,
   isBoardMirrorRoot,
+  isBoardMirrorReply,
   isMuted,
   isSelfNotesConversation,
   isGroupDmConversation,
@@ -800,5 +801,24 @@ describe("groupThreadAnnotations", () => {
     expect(inThread).toEqual([
       { type: "message", msg: expect.objectContaining({ id: "reply-board" }) },
     ]);
+  });
+
+  it("ukrywa usuniętą adnotację lustra tematu — kanał nie pokazuje treści", () => {
+    const reply = msg({
+      id: "reply-board",
+      body: "Linda techniczny na domki jest gotowy",
+      threadRootId: "root-board",
+      deletedAt: "2026-12-02T14:00:00.000Z",
+      payload: {
+        boardMirror: {
+          role: "reply",
+          boardId: "b1",
+          topicId: "t1",
+          sourceMessageId: "src1",
+        },
+      },
+    });
+    expect(isBoardMirrorReply(reply)).toBe(true);
+    expect(groupThreadAnnotations([reply], false)).toEqual([]);
   });
 });
