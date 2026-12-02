@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { Item } from "@/types";
-import { expandItemOccurrences } from "@/lib/recurrence";
+import {
+  expandItemOccurrences,
+  itemsForUpcomingEventsList,
+  seriesKey,
+} from "@/lib/recurrence";
 
 function makeItem(partial: Partial<Item>): Item {
   return {
@@ -71,5 +75,66 @@ describe("expandItemOccurrences", () => {
     const occ = expandItemOccurrences(item, from, to, "calendar");
     expect(occ).toHaveLength(1);
     expect(occ[0].id).toBe("it1");
+  });
+});
+
+describe("seriesKey", () => {
+  it("dla expanded occurrence używa baseItemId", () => {
+    const item = makeItem({
+      id: "it1__1720000000000",
+      recurrence: { frequency: "monthly", interval: 1 },
+    });
+    expect(seriesKey(item)).toBe("it1");
+  });
+});
+
+describe("itemsForUpcomingEventsList", () => {
+  const listFrom = new Date("2026-03-01T00:00:00.000Z");
+  const listTo = new Date("2026-09-01T00:00:00.000Z");
+
+  it("miesięczny cykl → jedno najbliższe wystąpienie", () => {
+    const item = makeItem({
+      id: "faktury",
+      title: "FAKTURY CYKLICZNE",
+      start: "2025-12-05T16:00:00.000Z",
+      end: "2025-12-05T18:30:00.000Z",
+      recurrence: { frequency: "monthly", interval: 1 },
+    });
+    const list = itemsForUpcomingEventsList([item], listFrom, listTo);
+    expect(list).toHaveLength(1);
+    expect(list[0].title).toBe("FAKTURY CYKLICZNE");
+    expect(list[0].start.startsWith("2026-03-05")).toBe(true);
+  });
+
+  it("dwa różne cykle → dwa wiersze", () => {
+    const a = makeItem({
+      id: "a",
+      title: "A",
+      start: "2026-01-10T10:00:00.000Z",
+      end: "2026-01-10T11:00:00.000Z",
+      recurrence: { frequency: "monthly", interval: 1 },
+    });
+    const b = makeItem({
+      id: "b",
+      title: "B",
+      start: "2026-01-15T10:00:00.000Z",
+      end: "2026-01-15T11:00:00.000Z",
+      recurrence: { frequency: "weekly", interval: 1, byWeekday: [3] },
+    });
+    const list = itemsForUpcomingEventsList([a, b], listFrom, listTo);
+    expect(list).toHaveLength(2);
+    expect(new Set(list.map((i) => i.title))).toEqual(new Set(["A", "B"]));
+  });
+
+  it("jednorazowe wydarzenia bez zmian", () => {
+    const once = makeItem({
+      id: "once",
+      title: "Spotkanie",
+      start: "2026-04-02T09:00:00.000Z",
+      end: "2026-04-02T10:00:00.000Z",
+    });
+    const list = itemsForUpcomingEventsList([once], listFrom, listTo);
+    expect(list).toHaveLength(1);
+    expect(list[0].id).toBe("once");
   });
 });

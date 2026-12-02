@@ -35,7 +35,7 @@ export function recurringSeriesId(item: Item): string | null {
 }
 
 export function seriesKey(item: Item): string {
-  return recurringSeriesId(item) ?? item.id;
+  return recurringSeriesId(item) ?? baseItemId(item.id);
 }
 
 function recurrenceLines(item: Item): string[] | null {
@@ -192,8 +192,57 @@ function isGoogleImported(item: Item): boolean {
   return item.syncSource === "google" || Boolean(item.googleCalendarEventId);
 }
 
-function groupKeyForGoogle(item: Item): string | null {
-  if (isGoogleImported(item)) return `title:${(item.title || "").trim().toLowerCase()}`;
+/** Klucz grupowania na listach nadchodzących: cykl / seria Google / tytuł duplikatów / id. */
+function upcomingListGroupKey(item: Item): string {
+  if (hasRecurrence(item) || recurringSeriesId(item)) {
+    return `series:${seriesKey(item)}`;
+  }
+  if (isGoogleImported(item)) {
+    return `title:${(item.title || "").trim().toLowerCase()}`;
+  }
+  return `id:${item.id}`;
+}
+
+function pickNextOccurrence(
+  candidates: Item[],
+  from: Date,
+  to: Date,
+): Item | null {
+  const fromMs = from.getTime();
+  let best: Item | null = null;
+  let bestStart = Infinity;
+
+  for (const it of candidates) {
+    const occs = hasRecurrence(it) ? expandItemOccurrences(it, from, to) : [it];
+    for (const occ of occs) {
+      if (new Date(occ.end).getTime() < fromMs) continue;
+      const startMs = new Date(occ.start).getTime();
+      if (startMs < bestStart) {
+        best = occ;
+        bestStart = startMs;
+      }
+    }
+  }
+
+  if (best) return best;
+
+  let latest: Item | null = null;
+  let latestStart = -Infinity;
+  for (const it of candidates) {
+    const s = new Date(it.start).getTime();
+    if (s > latestStart) {
+      latest = it;
+      latestStart = s;
+    }
+  }
+  if (latest && hasRecurrence(latest)) {
+    const wide = expandItemOccurrences(
+      latest,
+      from,
+      new Date(to.getTime() + 366 * 86_400_000),
+    );
+    return wide.find((o) => new Date(o.end).getTime() >= fromMs) ?? null;
+  }
   return null;
 }
 
@@ -204,17 +253,9 @@ export function itemsForUpcomingEventsList(items: Item[], from: Date, to: Date):
     .filter((it) => it.hasDueDate && it.showInCalendar)
     .filter((it) => !isGoogleInstanceCopy(it));
 
-  const fromMs = from.getTime();
-
-  const standalone: Item[] = [];
   const grouped = new Map<string, Item[]>();
-
   for (const it of normalized) {
-    const key = groupKeyForGoogle(it);
-    if (!key) {
-      if (new Date(it.end).getTime() >= fromMs) standalone.push(it);
-      continue;
-    }
+    const key = upcomingListGroupKey(it);
     const arr = grouped.get(key) ?? [];
     arr.push(it);
     grouped.set(key, arr);
@@ -222,44 +263,11 @@ export function itemsForUpcomingEventsList(items: Item[], from: Date, to: Date):
 
   const nextPerGroup: Item[] = [];
   for (const arr of grouped.values()) {
-    let best: Item | null = null;
-    let bestStart = Infinity;
-
-    for (const it of arr) {
-      const candidates = hasRecurrence(it)
-        ? expandItemOccurrences(it, from, to)
-        : [it];
-      for (const occ of candidates) {
-        const endMs = new Date(occ.end).getTime();
-        const startMs = new Date(occ.start).getTime();
-        if (endMs < fromMs) continue;
-        if (startMs < bestStart) {
-          best = occ;
-          bestStart = startMs;
-        }
-      }
-    }
-
-    if (!best) {
-      let latest: Item | null = null;
-      let latestStart = -Infinity;
-      for (const it of arr) {
-        const s = new Date(it.start).getTime();
-        if (s > latestStart) {
-          latest = it;
-          latestStart = s;
-        }
-      }
-      if (latest && hasRecurrence(latest)) {
-        const wide = expandItemOccurrences(latest, from, new Date(to.getTime() + 366 * 86_400_000));
-        best = wide.find((o) => new Date(o.end).getTime() >= fromMs) ?? null;
-      }
-    }
-
+    const best = pickNextOccurrence(arr, from, to);
     if (best) nextPerGroup.push(best);
   }
 
-  return [...standalone, ...nextPerGroup].sort(
+  return nextPerGroup.sort(
     (a, b) => new Date(a.start).getTime() - new Date(b.start).getTime(),
   );
 }

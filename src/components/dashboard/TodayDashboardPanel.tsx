@@ -23,6 +23,8 @@ import { effectiveTagIds, resolveItemTags } from "@/lib/tags";
 import { baseItemId } from "@/lib/itemId";
 import { deadlineIconDimmed } from "@/lib/deadlines";
 import { itemSupportsTodoDone } from "@/lib/items";
+import { hasRecurrence } from "@/lib/recurrence";
+import { recurrenceSummary } from "@/lib/recurrenceRules";
 import { useTodayDashboardData } from "@/hooks/useTodayDashboardData";
 import { ScheduleDashboardWorksSection } from "@/components/dashboard/ScheduleDashboardWorkRow";
 import { DASHBOARD_LEAD_COL } from "@/components/dashboard/dashboardRowLayout";
@@ -274,6 +276,16 @@ function DashboardMetaReminders({ item }: { item: Item }) {
   );
 }
 
+function DashboardMetaRecurrence({ item }: { item: Item }) {
+  if (!hasRecurrence(item)) return null;
+  const label = item.recurrence
+    ? recurrenceSummary(item.recurrence, item)
+    : "Cykliczne";
+  return (
+    <span className="inline-flex shrink-0 items-center text-ink-faint">{label}</span>
+  );
+}
+
 function DashboardMetaChecklist({ item }: { item: Item }) {
   if (!item.checklist.length) return null;
   const done = item.checklist.filter((c) => c.done).length;
@@ -347,13 +359,15 @@ export function DashboardEventRow({
   const color = shared ? SHARE_CALENDAR_COLOR : (group?.color ?? "#4A8FC4");
   const reminderCount = effectiveReminders(item).length;
   const hasChecklist = item.checklist.length > 0;
+  const recurring = hasRecurrence(item);
   const showMeta =
     Boolean(item.deadlineAt) ||
     shared ||
     Boolean(group) ||
     reminderCount > 0 ||
     hasChecklist ||
-    itemTags.length > 0;
+    itemTags.length > 0 ||
+    recurring;
   const canToggleDone = Boolean(onToggle) && itemSupportsTodoDone(item);
 
   const timeCol = (
@@ -395,6 +409,7 @@ export function DashboardEventRow({
         <DashboardMetaRow>
           <DashboardMetaDeadline item={item} />
           <DashboardMetaGroup shared={shared} group={group} color={color} />
+          <DashboardMetaRecurrence item={item} />
           <DashboardMetaReminders item={item} />
           <DashboardMetaChecklist item={item} />
           <DashboardMetaTags tags={itemTags} />

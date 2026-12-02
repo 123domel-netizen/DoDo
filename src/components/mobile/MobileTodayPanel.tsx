@@ -4,7 +4,11 @@ import { CalendarClock } from "lucide-react";
 import { useStore } from "@/state/store";
 import { findArchiveGroup, itemMatchesGroupFilter } from "@/lib/groups";
 import { withNormalizedAllDay, itemCoversCalendarDay } from "@/lib/allDay";
-import { expandItemsForRange } from "@/lib/recurrence";
+import {
+  expandItemsForRange,
+  itemsForUpcomingEventsList,
+  seriesKey,
+} from "@/lib/recurrence";
 import { effectiveTagIds, resolveItemTags } from "@/lib/tags";
 import { baseItemId } from "@/lib/itemId";
 import { itemSupportsTodoDone } from "@/lib/items";
@@ -63,11 +67,11 @@ export function MobileTodayPanel() {
   const upcomingEvents = useMemo(() => {
     const tomorrow = addDays(today, 1);
     const horizon = addMonths(today, 12);
-    const todayIds = new Set(todayEvents.map((e) => e.id));
-    return expandItemsForRange(calendarBase, tomorrow, horizon)
-      .filter((it) => !todayIds.has(it.id) && !itemCoversCalendarDay(it, today))
-      .filter((it) => new Date(it.end).getTime() > todayEnd.getTime())
-      .sort(sortEventsByStart);
+    const todaySeries = new Set(todayEvents.map((e) => seriesKey(e)));
+    return itemsForUpcomingEventsList(calendarBase, tomorrow, horizon)
+      .filter((it) => !todaySeries.has(seriesKey(it)))
+      .filter((it) => !itemCoversCalendarDay(it, today))
+      .filter((it) => new Date(it.end).getTime() > todayEnd.getTime());
   }, [calendarBase, today, todayEnd, todayEvents]);
 
   const tagsForItem = (item: Item) => {

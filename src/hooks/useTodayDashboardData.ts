@@ -4,7 +4,11 @@ import { useStore } from "@/state/store";
 import type { Item } from "@/types";
 import { findArchiveGroup, itemMatchesGroupFilter } from "@/lib/groups";
 import { withNormalizedAllDay, itemCoversCalendarDay } from "@/lib/allDay";
-import { expandItemsForRange } from "@/lib/recurrence";
+import {
+  expandItemsForRange,
+  itemsForUpcomingEventsList,
+  seriesKey,
+} from "@/lib/recurrence";
 import { itemSupportsTodoDone } from "@/lib/items";
 
 /** Łączna liczba wydarzeń w sekcjach „dzisiaj” + „nadchodzące”. */
@@ -65,11 +69,11 @@ export function useTodayDashboardData(opts?: { eventsTarget?: number }) {
     const need = eventsTarget - todayEvents.length;
     const tomorrow = addDays(today, 1);
     const horizon = addMonths(today, 6);
-    const todayIds = new Set(todayEvents.map((e) => e.id));
-    return expandItemsForRange(calendarBase, tomorrow, horizon)
-      .filter((it) => !todayIds.has(it.id) && !itemCoversCalendarDay(it, today))
+    const todaySeries = new Set(todayEvents.map((e) => seriesKey(e)));
+    return itemsForUpcomingEventsList(calendarBase, tomorrow, horizon)
+      .filter((it) => !todaySeries.has(seriesKey(it)))
+      .filter((it) => !itemCoversCalendarDay(it, today))
       .filter((it) => new Date(it.end).getTime() > todayEnd.getTime())
-      .sort(sortEventsByStart)
       .slice(0, need);
   }, [calendarBase, today, todayEnd, todayEvents, eventsTarget]);
 
