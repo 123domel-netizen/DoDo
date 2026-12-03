@@ -178,6 +178,7 @@ function itemToRow(item: Item, payloadExtras?: Record<string, unknown>) {
       googleCalendarEventId: item.googleCalendarEventId ?? null,
       googleIcalUid: item.googleIcalUid ?? null,
       googleOrigin: item.googleOrigin ?? null,
+      googleGuest: item.googleGuest === true ? true : item.googleGuest === false ? false : null,
       googleCancelled: item.googleCancelled ?? false,
       googlePulledAt: item.googlePulledAt ?? null,
       recurrenceHold: item.recurrenceHold ?? null,
@@ -239,6 +240,7 @@ function rowToItem(row: Record<string, unknown>, shareRole: Item["shareRole"] = 
         : payload.syncSource === "google"
           ? "google"
           : null,
+    googleGuest: payload.googleGuest === true ? true : payload.googleGuest === false ? false : null,
     googleCancelled: Boolean(payload.googleCancelled),
     googlePulledAt: (payload.googlePulledAt as string | null) ?? null,
     recurrenceHold: payload.recurrenceHold === "next-only" ? "next-only" : null,

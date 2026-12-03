@@ -43,6 +43,31 @@ function weekdayInWarsaw(iso: string): number {
 
 export type GoogleOrigin = "dodo" | "google";
 export type RecurrenceHold = "next-only" | null;
+export type OwnershipKind = "owner" | "guest" | "dodo-origin";
+
+/** Kalendarz, z którego czyta obecna synchronizacja. */
+export const PRIMARY_CALENDAR_ID = "primary";
+
+/** Sufiks wystąpienia cyklu w identyfikatorze Google: _RRRRMMDD albo _RRRRMMDDTHHMMSSZ. */
+const RECURRENCE_INSTANCE_SUFFIX = /_(\d{8}T\d{6}Z|\d{8})$/;
+
+export interface GoogleEventIgnore {
+  googleAccountId: string;
+  calendarId: string;
+  externalId: string;
+}
+
+/** Seria musi być niepusta. Sam sufiks `_20261203` nie jest wystąpieniem. */
+export function googleRecurrenceSeriesId(id: string | null | undefined): string | null {
+  if (!id || !RECURRENCE_INSTANCE_SUFFIX.test(id)) return null;
+  const series = id.slice(0, id.lastIndexOf("_"));
+  return series.length > 0 ? series : null;
+}
+
+/** Wiodące "_" zaproszenia z Outlooka nie jest sufiksem wystąpienia. */
+export function isGoogleRecurrenceInstanceId(id: string | null | undefined): boolean {
+  return googleRecurrenceSeriesId(id) !== null;
+}
 
 export interface NativeRecurrence {
   frequency: "daily" | "weekly" | "monthly" | "yearly";
@@ -69,6 +94,13 @@ export interface SyncLink {
   origin: GoogleOrigin;
   lastPushedAt: string | null;
   lastPulledAt: string | null;
+  /** Id połączenia Google (google_accounts.id). Nie pochodzi z payloadu klienta. */
+  googleAccountId: string | null;
+  calendarId: string;
+  ownershipKind: OwnershipKind | null;
+  organizerSelf: boolean | null;
+  attendeeResponseStatus: string | null;
+  hiddenAt: string | null;
 }
 
 /** Pozycja, na której operują reguły. Pola Google muszą wrócić w sync v3. */
@@ -91,6 +123,11 @@ export interface SyncItem {
   googleCancelled: boolean;
   googlePulledAt: string | null;
   recurrenceHold: RecurrenceHold;
+  /**
+   * true = zaproszenie, organizer.self === false i to nie jest wydarzenie DoDo.
+   * false = organizator albo wydarzenie DoDo. null = starszy rekord bez tej informacji, zostaje edytowalny.
+   */
+  googleGuest: boolean | null;
   updatedAt: string;
   exceptions: RecurrenceException[];
 }
@@ -114,11 +151,17 @@ export interface GEvent {
   /** Najbliższe wystąpienie wyliczone poza regułą (dla reguł, których nie rozwijamy). */
   nextInstanceStart?: string | null;
   nextInstanceEnd?: string | null;
+  organizerSelf?: boolean | null;
+  creatorSelf?: boolean | null;
+  /** responseStatus uczestnika z attendees[].self. Brak listy = null, nie odrzucenie. */
+  selfResponse?: string | null;
 }
 
 export interface SyncState {
   items: SyncItem[];
   links: SyncLink[];
+  /** Ukryte zaproszenia. Klucz to kalendarz + id wydarzenia, niezależnie od wiersza pozycji. */
+  ignores?: GoogleEventIgnore[];
 }
 
 export interface PullContext {
@@ -126,6 +169,9 @@ export interface PullContext {
   windowStart: string;
   windowEnd: string;
   allocateId?: () => string;
+  /** Bieżące połączenie Google. Ignore innego połączenia nie pasuje. */
+  googleAccountId?: string | null;
+  calendarId?: string;
 }
 
 export interface GoogleWhen {
@@ -157,6 +203,7 @@ export type PullEffect =
       icalUid: string | null;
       patch: Partial<SyncItem>;
       createLink: boolean;
+      createdLink?: SyncLink;
       origin: GoogleOrigin;
     }
   | { type: "cancel"; itemId: string; externalId: string; etag: string | null }
@@ -221,7 +268,27 @@ export function canEnqueueGoogleSync(itemId: string): boolean {
  * Zmiana naniesiona z importu (updatedAt == googlePulledAt) nie wraca,
  * więc webhook po naszym PATCH nie robi kolejnego PATCH.
  */
+/**
+ * Decyzja zapisu do Google wyłącznie z metadanych powiązania.
+ * items.payload.googleGuest nie bierze w niej udziału.
+ * null = można iść dalej obecną ścieżką owner / dodo-origin / nowy POST.
+ */
+export function blockUntrustedGoogleWrite(item: SyncItem, link: SyncLink | null): PushEffect | null {
+  if (link?.ownershipKind === "guest") {
+    return { type: "skip", reason: item.deletedAt ? "guest-hidden" : "guest-readonly" };
+  }
+  if (link?.ownershipKind === "owner" || link?.ownershipKind === "dodo-origin") return null;
+  if (!link) {
+    const external = item.googleCalendarEventId;
+    const looksImported = item.googleOrigin === "google" || (external != null && !external.startsWith("dodo"));
+    if (looksImported) return { type: "skip", reason: "ownership-unknown" };
+    return null;
+  }
+  return { type: "skip", reason: "ownership-unknown" };
+}
+
 export function outboundNeeded(item: SyncItem, link: SyncLink | null): boolean {
+  if (blockUntrustedGoogleWrite(item, link)) return false;
   if (item.recurrenceHold === "next-only") return false;
   if (item.type !== "event") return false;
   if (item.shareRole === "participant") return false;
@@ -249,8 +316,9 @@ export function webhookAuthorized(
 
 export function shouldQueueAfterLocalEdit(item: Pick<
   SyncItem,
-  "id" | "type" | "shareRole" | "recurrenceHold" | "updatedAt" | "googlePulledAt" | "deletedAt"
+  "id" | "type" | "shareRole" | "recurrenceHold" | "updatedAt" | "googlePulledAt" | "deletedAt" | "googleGuest" | "googleOrigin"
 >): boolean {
+  if (isGoogleGuestItem(item)) return false;
   if (!canEnqueueGoogleSync(item.id)) return false;
   if (item.type !== "event") return false;
   if (item.shareRole === "participant") return false;
@@ -399,12 +467,181 @@ export function classifyGoogleEvent(ev: GEvent): "skip" | "instance" | "master" 
   const kind = (ev.eventType ?? "default").toLowerCase();
   if (SKIP_EVENT_TYPES.has(kind)) return "skip";
   if (ev.recurringEventId) return "instance";
-  if (ev.id.includes("_")) return "instance";
+  if (isGoogleRecurrenceInstanceId(ev.id)) return "instance";
   return "master";
 }
 
+/** Zaproszenie gościa. Wydarzenie DoDo nigdy nim nie jest, nawet przy błędnej fladze. */
+export function isGoogleGuestItem(item: {
+  googleGuest?: boolean | null;
+  googleOrigin?: GoogleOrigin | null;
+}): boolean {
+  if (item.googleOrigin === "dodo") return false;
+  return item.googleGuest === true;
+}
+
+/** Pola, które przy gościu wróciłyby do Google albo zmieniłyby termin zaproszenia. */
+export const GUEST_SYNCED_PATCH_KEYS = [
+  "title",
+  "description",
+  "start",
+  "end",
+  "allDay",
+  "hasDueDate",
+  "recurrence",
+  "nativeRecurrence",
+  "googleRecurrence",
+  "googleRecurrenceExceptions",
+  "recurrenceHold",
+  "type",
+] as const;
+
+/** null = sama zmiana jest zablokowana i nie ma czego zapisać. */
+export function omitGuestSyncedPatch<T extends object>(
+  item: { googleGuest?: boolean | null; googleOrigin?: GoogleOrigin | null },
+  patch: T,
+): Partial<T> | null {
+  if (!isGoogleGuestItem(item)) return patch;
+  const next: Partial<T> = { ...patch };
+  for (const key of GUEST_SYNCED_PATCH_KEYS) {
+    delete next[key as keyof T];
+  }
+  return Object.keys(next).length > 0 ? next : null;
+}
+
+/**
+ * Własność z bieżącego wydarzenia Google.
+ * Organizator albo znacznik DoDo = edytowalne. organizer.self === false = gość.
+ * Brak organizer nie rozstrzyga — zostaje null, żeby nie zablokować starego własnego rekordu.
+ * creator.self nie decyduje.
+ */
+export function googleGuestFromEvent(ev: GEvent): boolean | null {
+  if (ev.private?.dodoOrigin === "dodo") return false;
+  if (ev.organizerSelf === true) return false;
+  if (ev.organizerSelf === false) return true;
+  return null;
+}
+
+export function nextGoogleGuest(
+  item: Pick<SyncItem, "googleOrigin" | "googleGuest">,
+  ev: GEvent,
+): boolean | null {
+  if (item.googleOrigin === "dodo" || ev.private?.dodoOrigin === "dodo") return false;
+  if (ev.organizerSelf === true) return false;
+  if (ev.organizerSelf === false) return true;
+  return item.googleGuest ?? null;
+}
+
+export function isDeclinedInvite(ev: GEvent): boolean {
+  return ev.selfResponse === "declined";
+}
+
+/** Czyste pola tożsamości z odpowiedzi Calendar API. Bez sieci i bez Deno. */
+export function readGoogleEventIdentity(raw: {
+  organizer?: { self?: boolean } | null;
+  creator?: { self?: boolean } | null;
+  attendees?: { self?: boolean; responseStatus?: string }[] | null;
+}): { organizerSelf: boolean | null; creatorSelf: boolean | null; selfResponse: string | null } {
+  const selfAttendee = (raw.attendees ?? []).find((attendee) => attendee.self);
+  return {
+    organizerSelf: typeof raw.organizer?.self === "boolean" ? raw.organizer.self : null,
+    creatorSelf: typeof raw.creator?.self === "boolean" ? raw.creator.self : null,
+    selfResponse: selfAttendee?.responseStatus ?? null,
+  };
+}
+
+export function mergeIgnores(
+  current: GoogleEventIgnore[] | undefined,
+  extra: GoogleEventIgnore[],
+): GoogleEventIgnore[] {
+  const map = new Map<string, GoogleEventIgnore>();
+  for (const row of [...(current ?? []), ...extra]) {
+    if (!row.googleAccountId || !row.calendarId || !row.externalId) continue;
+    map.set(`${row.googleAccountId}\0${row.calendarId}\0${row.externalId}`, row);
+  }
+  return [...map.values()];
+}
+
+export function ownershipFromGoogleEvent(ev: GEvent): OwnershipKind | null {
+  if (ev.private?.dodoOrigin === "dodo") return "dodo-origin";
+  if (ev.organizerSelf === true) return "owner";
+  if (ev.organizerSelf === false) return "guest";
+  return null;
+}
+
+export interface HideGuestCommit {
+  ok: boolean;
+  reason: string | null;
+  idempotent: boolean;
+  queued: false;
+  googleMutation: null;
+  state: SyncState;
+}
+
+/**
+ * Model transakcji hide_google_guest_event.
+ * Niepowodzenie zapisu ignore zwraca stan wejściowy: wydarzenie zostaje widoczne.
+ * Sukces najpierw dopisuje ignore, potem tombstone. Nie tworzy kolejki Google.
+ */
+export function commitHideGuestEvent(
+  state: SyncState,
+  itemId: string,
+  now: string,
+  opts?: { ignoreWriteFails?: boolean },
+): HideGuestCommit {
+  const fail = (reason: string): HideGuestCommit => ({
+    ok: false,
+    reason,
+    idempotent: false,
+    queued: false,
+    googleMutation: null,
+    state,
+  });
+  const item = state.items.find((it) => it.id === itemId);
+  const link = state.links.find((row) => row.itemId === itemId);
+  if (!item || !link) return fail("link_not_found");
+  if (link.ownershipKind !== "guest") return fail("not_guest");
+  if (!link.googleAccountId || !link.externalId) return fail("ownership_unknown");
+  if (opts?.ignoreWriteFails) return fail("ignore_write_failed");
+  const ignore: GoogleEventIgnore = {
+    googleAccountId: link.googleAccountId,
+    calendarId: link.calendarId || PRIMARY_CALENDAR_ID,
+    externalId: link.externalId,
+  };
+  const already = Boolean(item.deletedAt) && (state.ignores ?? []).some((row) =>
+    row.googleAccountId === ignore.googleAccountId &&
+    row.calendarId === ignore.calendarId &&
+    row.externalId === ignore.externalId
+  );
+  const current = cloneState(state);
+  const target = current.items.find((it) => it.id === itemId);
+  if (!target) return fail("link_not_found");
+  target.deletedAt = target.deletedAt ?? now;
+  target.updatedAt = now;
+  const linkRow = current.links.find((row) => row.itemId === itemId);
+  if (linkRow) linkRow.hiddenAt = linkRow.hiddenAt ?? now;
+  current.ignores = mergeIgnores(current.ignores, [ignore]);
+  return {
+    ok: true,
+    reason: null,
+    idempotent: already,
+    queued: false,
+    googleMutation: null,
+    state: current,
+  };
+}
+
+function isIgnoredEvent(state: SyncState, ev: GEvent, ctx: PullContext): boolean {
+  const accountId = ctx.googleAccountId;
+  const calendarId = ctx.calendarId ?? PRIMARY_CALENDAR_ID;
+  if (!accountId) return false;
+  return (state.ignores ?? []).some(
+    (row) => row.googleAccountId === accountId && row.calendarId === calendarId && row.externalId === ev.id,
+  );
+}
+
 export function emptySyncState(): SyncState {
-  return { items: [], links: [] };
+  return { items: [], links: [], ignores: [] };
 }
 
 export interface PullPassResult {
@@ -465,6 +702,8 @@ export function planPullEvent(
   seenExternal: Set<string> = new Set(),
   seenDodo: Set<string> = new Set(),
 ): PullEffect {
+  if (isIgnoredEvent(state, ev, ctx)) return { type: "skip", reason: "ignored" };
+  if (isDeclinedInvite(ev)) return { type: "skip", reason: "declined" };
   const kind = classifyGoogleEvent(ev);
   if (kind === "skip") return { type: "skip", reason: "event-type" };
   if (kind === "instance") return planInstance(state, ev);
@@ -510,7 +749,7 @@ export function planPullEvent(
 }
 
 function planInstance(state: SyncState, ev: GEvent): PullEffect {
-  const seriesId = ev.recurringEventId || ev.id.split("_")[0] || "";
+  const seriesId = ev.recurringEventId || googleRecurrenceSeriesId(ev.id) || "";
   const link = state.links.find((l) => l.externalId === seriesId);
   if (!link) return { type: "skip", reason: "instance-without-series" };
   const item = state.items.find((it) => it.id === link.itemId);
@@ -558,7 +797,10 @@ function planUpdateExisting(
   ctx: PullContext,
   createLink = false,
 ): PullEffect {
+  stampServerOwnership(link, ev, ctx);
   if (item.deletedAt) return { type: "skip", reason: "tombstone" };
+  const guest = nextGoogleGuest(item, ev);
+  const guestChanged = (item.googleGuest ?? null) !== guest;
   const hold = item.recurrenceHold === "next-only" ? "next-only" : holdFor(ev, ctx);
   if (hold === "next-only") {
     const moved = nextOnlyRange(ev, ctx);
@@ -569,8 +811,8 @@ function planUpdateExisting(
       item.end === moved.end &&
       !item.googleCancelled &&
       item.recurrenceHold === "next-only";
-    if (same && itemEtagSame(link, ev)) return { type: "skip", reason: "unchanged" };
-    if (same) {
+    if (same && !guestChanged && itemEtagSame(link, ev)) return { type: "skip", reason: "unchanged" };
+    if (same && !guestChanged) {
       return { type: "touch-etag", itemId: item.id, externalId: ev.id, etag: ev.etag ?? null };
     }
     return {
@@ -580,6 +822,7 @@ function planUpdateExisting(
       etag: ev.etag ?? null,
       icalUid: ev.iCalUID ?? link.icalUid,
       createLink,
+      createdLink: createLink ? link : undefined,
       origin: link.origin,
       patch: {
         title: ev.summary ?? "",
@@ -594,6 +837,7 @@ function planUpdateExisting(
         updatedAt: ctx.now,
         googleCalendarEventId: ev.id,
         googleIcalUid: ev.iCalUID ?? item.googleIcalUid,
+        googleGuest: guest,
       },
     };
   }
@@ -601,8 +845,25 @@ function planUpdateExisting(
   const incomingLines = rruleLines(ev.recurrence);
   const sameContent = visibleSame(item, ev, incomingLines);
   const etagSame = itemEtagSame(link, ev);
-  if (sameContent && etagSame && !item.googleCancelled) {
+  if (sameContent && etagSame && !item.googleCancelled && !guestChanged) {
     return { type: "skip", reason: "unchanged" };
+  }
+  if (guestChanged && sameContent) {
+    return {
+      type: "update",
+      itemId: item.id,
+      externalId: ev.id,
+      etag: ev.etag ?? null,
+      icalUid: ev.iCalUID ?? link.icalUid,
+      createLink,
+      createdLink: createLink ? link : undefined,
+      origin: link.origin,
+      patch: {
+        googleGuest: guest,
+        googlePulledAt: ctx.now,
+        updatedAt: ctx.now,
+      },
+    };
   }
   if (sameContent && !item.googleCancelled) {
     return { type: "touch-etag", itemId: item.id, externalId: ev.id, etag: ev.etag ?? null };
@@ -617,6 +878,7 @@ function planUpdateExisting(
     etag: ev.etag ?? null,
     icalUid: ev.iCalUID ?? link.icalUid,
     createLink,
+    createdLink: createLink ? link : undefined,
     origin: item.googleOrigin === "dodo" ? "dodo" : link.origin,
     patch: {
       title: ev.summary ?? "",
@@ -631,6 +893,7 @@ function planUpdateExisting(
       googleCalendarEventId: ev.id,
       googleIcalUid: ev.iCalUID ?? item.googleIcalUid,
       recurrenceHold: null,
+      googleGuest: guest,
     },
   };
 }
@@ -659,22 +922,17 @@ function planInsert(ev: GEvent, ctx: PullContext, preferredId: string | null): P
     googleCancelled: false,
     googlePulledAt: ctx.now,
     recurrenceHold: hold,
+    googleGuest: googleGuestFromEvent(ev),
     updatedAt: ctx.now,
     exceptions: [],
   };
-  const link: SyncLink = {
-    itemId: id,
-    externalId: ev.id,
-    icalUid: ev.iCalUID ?? null,
-    etag: ev.etag ?? null,
-    origin: "google",
-    lastPushedAt: null,
-    lastPulledAt: ctx.now,
-  };
+  const link = linkFor(item, ev, "google", ctx);
+  link.lastPulledAt = ctx.now;
   return { type: "insert", item, link };
 }
 
 export function applyPullEffect(state: SyncState, effect: PullEffect, now: string): SyncState {
+  const ignores = state.ignores ?? [];
   if (effect.type === "skip" || effect.type === "hard-stop" || effect.type === "touch-etag") {
     if (effect.type !== "touch-etag") return state;
     return {
@@ -682,6 +940,7 @@ export function applyPullEffect(state: SyncState, effect: PullEffect, now: strin
       links: state.links.map((l) =>
         l.itemId === effect.itemId ? { ...l, etag: effect.etag, externalId: effect.externalId, lastPulledAt: now } : l,
       ),
+      ignores,
     };
   }
   if (effect.type === "cancel") {
@@ -692,6 +951,7 @@ export function applyPullEffect(state: SyncState, effect: PullEffect, now: strin
       links: state.links.map((l) =>
         l.itemId === effect.itemId ? { ...l, etag: effect.etag, lastPulledAt: now } : l,
       ),
+      ignores,
     };
   }
   if (effect.type === "exception") {
@@ -707,6 +967,7 @@ export function applyPullEffect(state: SyncState, effect: PullEffect, now: strin
       links: state.links.map((l) =>
         l.itemId === effect.itemId ? { ...l, etag: effect.etag, lastPulledAt: now } : l,
       ),
+      ignores,
     };
   }
   if (effect.type === "downgrade-next-only") {
@@ -727,6 +988,7 @@ export function applyPullEffect(state: SyncState, effect: PullEffect, now: strin
       links: state.links.map((l) =>
         l.itemId === effect.itemId ? { ...l, etag: effect.etag, lastPulledAt: now } : l,
       ),
+      ignores,
     };
   }
   if (effect.type === "update") {
@@ -743,25 +1005,26 @@ export function applyPullEffect(state: SyncState, effect: PullEffect, now: strin
           }
         : l,
     );
-    if (effect.createLink && !links.some((l) => l.itemId === effect.itemId)) {
+    if (effect.createLink && effect.createdLink && !links.some((l) => l.itemId === effect.itemId)) {
       links = [
         ...links,
         {
-          itemId: effect.itemId,
+          ...effect.createdLink,
           externalId: effect.externalId,
-          icalUid: effect.icalUid,
           etag: effect.etag,
+          icalUid: effect.icalUid,
           origin: effect.origin,
           lastPushedAt: null,
           lastPulledAt: now,
         },
       ];
     }
-    return { items, links };
+    return { items, links, ignores };
   }
   return {
     items: [...state.items, effect.item],
     links: [...state.links, effect.link],
+    ignores,
   };
 }
 
@@ -775,6 +1038,8 @@ export function planPush(
   if (item.shareRole === "participant") return { type: "skip", reason: "participant" };
   if (!item.showInCalendar && !item.deletedAt) return { type: "skip", reason: "hidden" };
   if (item.recurrenceHold === "next-only") return { type: "skip", reason: "next-only" };
+  const blocked = blockUntrustedGoogleWrite(item, lookup.link);
+  if (blocked) return blocked;
 
   if (item.deletedAt) {
     const externalId =
@@ -838,6 +1103,12 @@ function postEffect(item: SyncItem): PushEffect {
       origin: "dodo",
       lastPushedAt: item.updatedAt,
       lastPulledAt: null,
+      googleAccountId: null,
+      calendarId: PRIMARY_CALENDAR_ID,
+      ownershipKind: "dodo-origin",
+      organizerSelf: true,
+      attendeeResponseStatus: null,
+      hiddenAt: null,
     },
   };
 }
@@ -862,6 +1133,12 @@ function patchEffect(
       origin: item.googleOrigin === "google" ? "google" : "dodo",
       lastPushedAt: item.updatedAt,
       lastPulledAt: lookup.link?.lastPulledAt ?? null,
+      googleAccountId: lookup.link?.googleAccountId ?? null,
+      calendarId: lookup.link?.calendarId ?? PRIMARY_CALENDAR_ID,
+      ownershipKind: lookup.link?.ownershipKind ?? (item.googleOrigin === "google" ? null : "dodo-origin"),
+      organizerSelf: lookup.link?.organizerSelf ?? null,
+      attendeeResponseStatus: lookup.link?.attendeeResponseStatus ?? null,
+      hiddenAt: lookup.link?.hiddenAt ?? null,
     },
   };
 }
@@ -998,7 +1275,7 @@ function resolveEvent(
   return { kind: "one", item, link };
 }
 
-function linkFor(item: SyncItem, ev: GEvent, origin: GoogleOrigin): SyncLink {
+function linkFor(item: SyncItem, ev: GEvent, origin: GoogleOrigin, ctx?: PullContext): SyncLink {
   return {
     itemId: item.id,
     externalId: ev.id,
@@ -1007,14 +1284,28 @@ function linkFor(item: SyncItem, ev: GEvent, origin: GoogleOrigin): SyncLink {
     origin,
     lastPushedAt: null,
     lastPulledAt: null,
+    googleAccountId: ctx?.googleAccountId ?? null,
+    calendarId: ctx?.calendarId ?? PRIMARY_CALENDAR_ID,
+    ownershipKind: ownershipFromGoogleEvent(ev),
+    organizerSelf: typeof ev.organizerSelf === "boolean" ? ev.organizerSelf : null,
+    attendeeResponseStatus: ev.selfResponse ?? null,
+    hiddenAt: null,
   };
+}
+
+function stampServerOwnership(link: SyncLink, ev: GEvent, ctx: PullContext): void {
+  const kind = ownershipFromGoogleEvent(ev);
+  if (kind) link.ownershipKind = kind;
+  if (typeof ev.organizerSelf === "boolean") link.organizerSelf = ev.organizerSelf;
+  if (ev.selfResponse) link.attendeeResponseStatus = ev.selfResponse;
+  if (ctx.googleAccountId) link.googleAccountId = ctx.googleAccountId;
+  link.calendarId = ctx.calendarId ?? link.calendarId ?? PRIMARY_CALENDAR_ID;
 }
 
 function instanceOriginalStart(ev: GEvent): string | null {
   if (ev.originalStart) return ev.originalStart;
-  const idx = ev.id.indexOf("_");
-  if (idx < 0) return null;
-  const raw = ev.id.slice(idx + 1);
+  if (!isGoogleRecurrenceInstanceId(ev.id)) return null;
+  const raw = ev.id.slice(ev.id.lastIndexOf("_") + 1);
   const match = raw.match(/^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$/);
   if (!match) return null;
   return `${match[1]}-${match[2]}-${match[3]}T${match[4]}:${match[5]}:${match[6]}.000Z`;
@@ -1220,5 +1511,6 @@ function cloneState(state: SyncState): SyncState {
   return {
     items: state.items.map((it) => ({ ...it, exceptions: [...it.exceptions] })),
     links: state.links.map((l) => ({ ...l })),
+    ignores: (state.ignores ?? []).map((row) => ({ ...row })),
   };
 }

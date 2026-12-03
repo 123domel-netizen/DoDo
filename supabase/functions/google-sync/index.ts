@@ -32,7 +32,7 @@ Deno.serve(async (req) => {
   }
 
   try {
-    const { userId } = await createUserClient(req);
+    const { userId, supabase } = await createUserClient(req);
     if (body.action === "status") return json(await googleStatus(admin, userId));
     if (body.action === "disconnect") {
       await disconnectGoogle(admin, userId);
@@ -43,6 +43,12 @@ Deno.serve(async (req) => {
     if (body.action === "push") {
       const itemIds = Array.isArray(body.itemIds) ? body.itemIds.filter((id: unknown) => typeof id === "string") : [];
       return json(await pushGoogleItems(admin, userId, itemIds));
+    }
+    if (body.action === "hide-guest-event") {
+      const itemId = typeof body.itemId === "string" ? body.itemId : "";
+      const { data, error } = await supabase.rpc("hide_google_guest_event", { p_item_id: itemId });
+      if (error) return json({ ok: false, error: error.message }, 400);
+      return json(data ?? { ok: false, error: "hide_failed" });
     }
     return json({ error: "unknown_action" }, 400);
   } catch (error) {

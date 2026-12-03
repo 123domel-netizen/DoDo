@@ -136,6 +136,11 @@ export interface Item {
   googleIcalUid?: string | null;
   /** Skąd powstało wydarzenie. `google` = wczytane, rysowane jako wyszarzone. */
   googleOrigin?: "dodo" | "google" | null;
+  /**
+   * true = zaproszenie innego organizatora, szczegóły tylko do odczytu.
+   * false = własne. Brak = starszy rekord, nadal edytowalny.
+   */
+  googleGuest?: boolean | null;
   /** Anulowane po stronie Google. Nie jest tombstone'em — da się to cofnąć. */
   googleCancelled?: boolean;
   /** updatedAt naniesione z importu. Edycja użytkownika jest nowsza i dopiero wtedy wraca do Google. */

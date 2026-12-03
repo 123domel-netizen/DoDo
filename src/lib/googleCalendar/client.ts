@@ -38,7 +38,15 @@ export interface GoogleSyncReport {
 
 function queueShape(item: Item): Pick<
   SyncItem,
-  "id" | "type" | "shareRole" | "recurrenceHold" | "updatedAt" | "googlePulledAt" | "deletedAt"
+  | "id"
+  | "type"
+  | "shareRole"
+  | "recurrenceHold"
+  | "updatedAt"
+  | "googlePulledAt"
+  | "deletedAt"
+  | "googleGuest"
+  | "googleOrigin"
 > {
   return {
     id: baseItemId(item.id),
@@ -48,6 +56,8 @@ function queueShape(item: Item): Pick<
     updatedAt: item.updatedAt,
     googlePulledAt: item.googlePulledAt ?? null,
     deletedAt: item.deletedAt ?? null,
+    googleGuest: item.googleGuest === true ? true : item.googleGuest === false ? false : null,
+    googleOrigin: item.googleOrigin === "dodo" || item.googleOrigin === "google" ? item.googleOrigin : null,
   };
 }
 
@@ -87,6 +97,15 @@ export async function startGoogleConnect(): Promise<void> {
 
 export function pushGoogleItems(itemIds: string[]): Promise<GoogleSyncReport> {
   return callSync({ action: "push", itemIds });
+}
+
+/** Serwer zapisuje ignore i tombstone. Lokalny widok zmienia się dopiero po sukcesie. */
+export async function hideGuestEvent(itemId: string): Promise<void> {
+  const data = await callSync<{ ok?: boolean; error?: string }>({
+    action: "hide-guest-event",
+    itemId,
+  });
+  if (!data?.ok) throw new Error(data?.error || "Nie udało się ukryć wydarzenia");
 }
 
 /** Tylko z lokalnej edycji. Zdalny snapshot nie woła tej funkcji. */

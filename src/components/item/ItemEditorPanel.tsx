@@ -23,7 +23,10 @@ import {
   updateSharedItemContent,
   updateOwnParticipationReminders,
 } from "@/lib/share";
-import { isItemDeleted, itemSupportsTodoDone } from "@/lib/items";
+import { isItemDeleted, itemSupportsTodoDone, tombstoneItem } from "@/lib/items";
+import { hideGuestEvent } from "@/lib/googleCalendar/client";
+import { persistItemViaSyncV3 } from "@/lib/syncv3/storeBridge";
+import { isGoogleGuestItem, omitGuestSyncedPatch } from "../../../supabase/functions/_shared/googleSyncRules";
 import { rejectItemParticipation, teamMemberLabel, updateOwnParticipationStatus } from "@/lib/team";
 import { ATTACHMENT_TOO_LARGE_MESSAGE, isAttachmentTooLarge } from "@/lib/attachments";
 import { effectiveReminders, reminderDisplayLabel } from "@/lib/reminders";
@@ -104,6 +107,8 @@ export function ItemEditorPanel() {
   const setEditing = useStore((s) => s.setEditing);
   const fileRef = useRef<HTMLInputElement>(null);
   const [open, setOpen] = useState<Record<string, boolean>>({});
+  const [hidingGuest, setHidingGuest] = useState(false);
+  const [hideGuestError, setHideGuestError] = useState<string | null>(null);
   const isMobile = useIsMobile();
 
   const isDraft = !!draft && editingId === draft.id;
@@ -137,6 +142,10 @@ export function ItemEditorPanel() {
   if (!isDraft && isItemDeleted(item)) return null;
   const it = item;
   const shareMode = isSharedItem(it);
+  const guestLocked = isGoogleGuestItem({
+    googleGuest: it.googleGuest,
+    googleOrigin: it.googleOrigin,
+  });
   const sharedByLabel = shareMode
     ? shareOwnerLabel(it, { teamMembers, profiles })
     : null;
@@ -149,7 +158,9 @@ export function ItemEditorPanel() {
     if (isDraft) patchDraft({ tagIds });
   };
 
-  const update = (patch: Partial<Item>) => {
+  const update = (incoming: Partial<Item>) => {
+    const patch = omitGuestSyncedPatch(it, incoming);
+    if (!patch) return;
     if (shareMode) {
       const allowed: Partial<Item> = {};
       if (patch.description !== undefined) allowed.description = patch.description;
@@ -306,9 +317,13 @@ export function ItemEditorPanel() {
           </div>
         ) : (
           <button
-            onClick={() => (it.type === "task" ? convertToEvent() : convertToTask())}
-            className="flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-medium text-ink-light transition hover:bg-surface-raised hover:text-ink"
-            title="Przełącz typ"
+            onClick={() => {
+              if (guestLocked) return;
+              it.type === "task" ? convertToEvent() : convertToTask();
+            }}
+            disabled={guestLocked}
+            className="flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-medium text-ink-light transition hover:bg-surface-raised hover:text-ink disabled:cursor-default disabled:opacity-60"
+            title={guestLocked ? "Szczegóły ustala organizator" : "Przełącz typ"}
           >
             {it.type === "task" ? <CheckSquare size={13} /> : <CalendarClock size={13} />}
             {it.type === "task" ? "Zadanie" : "Wydarzenie"}
@@ -335,16 +350,38 @@ export function ItemEditorPanel() {
               )}
               <button
                 onClick={() => {
-                  if (isDraft) discardDraft();
-                  else {
+                  if (hidingGuest) return;
+                  if (isDraft) {
+                    discardDraft();
+                    return;
+                  }
+                  if (!guestLocked) {
                     deleteItem(it.id);
                     setEditing(null);
+                    return;
                   }
+                  setHidingGuest(true);
+                  setHideGuestError(null);
+                  void hideGuestEvent(it.id)
+                    .then(() => {
+                      const tomb = tombstoneItem(it, authUserId);
+                      useStore.setState((s) => ({
+                        items: { ...s.items, [it.id]: tomb },
+                        editingId: s.editingId === it.id ? null : s.editingId,
+                      }));
+                      if (authUserId) void persistItemViaSyncV3(tomb, "delete");
+                    })
+                    .catch((error: unknown) => {
+                      setHideGuestError(error instanceof Error ? error.message : "Nie udało się ukryć wydarzenia");
+                    })
+                    .finally(() => setHidingGuest(false));
                 }}
-                className="flex min-h-11 items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium text-ink-faint transition hover:bg-red-500/10 hover:text-red-400"
-                title={isDraft ? "Odrzuć" : "Usuń"}
+                disabled={hidingGuest}
+                className="flex min-h-11 items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium text-ink-faint transition hover:bg-red-500/10 hover:text-red-400 disabled:cursor-wait disabled:opacity-60"
+                title={isDraft ? "Odrzuć" : guestLocked ? "Ukryj w DoDo" : "Usuń"}
               >
-                <Trash2 size={18} /> {isDraft ? "Odrzuć" : "Usuń"}
+                <Trash2 size={18} />{" "}
+                {isDraft ? "Odrzuć" : hidingGuest ? "Ukrywanie…" : guestLocked ? "Ukryj w DoDo" : "Usuń"}
               </button>
             </>
           )}
@@ -368,7 +405,7 @@ export function ItemEditorPanel() {
 
         <input
           value={it.title}
-          readOnly={shareMode}
+          readOnly={shareMode || guestLocked}
           onChange={(e) => update({ title: e.target.value })}
           onKeyDown={(e) => {
             if (isDraft && e.key === "Enter") {
@@ -379,12 +416,19 @@ export function ItemEditorPanel() {
           placeholder="Bez tytułu"
           autoFocus={!shareMode && !isMobile}
           className={`mb-3 w-full border-0 bg-transparent text-2xl font-semibold text-ink outline-none placeholder:font-normal placeholder:text-ink-faint ${
-            shareMode ? "cursor-default opacity-90" : ""
+            shareMode || guestLocked ? "cursor-default opacity-90" : ""
           }`}
         />
-        {(it.googleOrigin === "google" || (it.syncSource === "google" && it.googleOrigin !== "dodo")) && (
+        {guestLocked ? (
+          <p className="-mt-2 mb-3 text-xs text-ink-faint">
+            To wydarzenie zostało utworzone przez innego organizatora. Szczegóły możesz zmienić w Google Calendar tylko w zakresie udostępnionym przez organizatora.
+          </p>
+        ) : (it.googleOrigin === "google" || (it.syncSource === "google" && it.googleOrigin !== "dodo")) ? (
           <p className="-mt-2 mb-3 text-xs text-ink-faint">Z Google — edycja tytułu i czasu wraca do kalendarza</p>
-        )}
+        ) : null}
+        {hideGuestError ? (
+          <p className="-mt-2 mb-3 text-xs text-red-400" role="alert">{hideGuestError}</p>
+        ) : null}
 
         {/* Time */}
         <div className="-mx-2 flex w-[calc(100%+1rem)] items-start gap-3 rounded-lg px-2 py-2">
@@ -392,7 +436,7 @@ export function ItemEditorPanel() {
             <CalendarClock size={16} />
           </Icon>
           <div className="min-w-0 flex-1">
-            {shareMode ? (
+            {shareMode || guestLocked ? (
               <div className="text-sm text-ink-light">
                 {showDueDate ? (
                   it.allDay ? (
@@ -442,7 +486,7 @@ export function ItemEditorPanel() {
           >
             <RecurrenceEditor
               item={it}
-              readOnly={shareMode || it.syncSource === "google"}
+              readOnly={shareMode || guestLocked || it.syncSource === "google"}
               onChange={(recurrence) => update({ recurrence })}
             />
           </OptionalRow>
@@ -532,10 +576,13 @@ export function ItemEditorPanel() {
         >
           <textarea
             value={it.description}
+            readOnly={guestLocked}
             onChange={(e) => update({ description: e.target.value })}
             placeholder="Dodaj opis…"
             rows={3}
-            className="w-full resize-y border-0 bg-transparent text-sm text-ink outline-none placeholder:text-ink-faint"
+            className={`w-full resize-y border-0 bg-transparent text-sm text-ink outline-none placeholder:text-ink-faint ${
+              guestLocked ? "cursor-default opacity-90" : ""
+            }`}
           />
         </OptionalRow>
 
