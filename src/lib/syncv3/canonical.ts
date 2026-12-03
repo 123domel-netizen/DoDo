@@ -6,6 +6,37 @@ import type { CanonicalItem } from "@/lib/syncv3/types";
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
+function googleIdentity(raw: Partial<Item>): Pick<
+  CanonicalItem,
+  | "googleOrigin"
+  | "googleCalendarEventId"
+  | "googleIcalUid"
+  | "googleRecurrence"
+  | "googleRecurringSeriesId"
+  | "googleRecurrenceExceptions"
+  | "googleCancelled"
+  | "googlePulledAt"
+  | "recurrenceHold"
+> {
+  const origin =
+    raw.googleOrigin === "dodo" || raw.googleOrigin === "google"
+      ? raw.googleOrigin
+      : raw.syncSource === "google"
+        ? "google"
+        : null;
+  return {
+    googleOrigin: origin,
+    googleCalendarEventId: raw.googleCalendarEventId ?? null,
+    googleIcalUid: raw.googleIcalUid ?? null,
+    googleRecurrence: raw.googleRecurrence ?? null,
+    googleRecurringSeriesId: raw.googleRecurringSeriesId ?? null,
+    googleRecurrenceExceptions: raw.googleRecurrenceExceptions ?? null,
+    googleCancelled: Boolean(raw.googleCancelled),
+    googlePulledAt: raw.googlePulledAt ?? null,
+    recurrenceHold: raw.recurrenceHold === "next-only" ? "next-only" : null,
+  };
+}
+
 export function isUuid(value: string): boolean {
   return UUID_RE.test(value);
 }
@@ -58,6 +89,7 @@ export function normalizeToCanonical(
     reminders: Array.isArray(raw.reminders) ? raw.reminders : [],
     deadlineAt: raw.deadlineAt ?? null,
     recurrence: raw.recurrence ?? null,
+    ...googleIdentity(raw),
     tagIds: Array.isArray(raw.tagIds) ? raw.tagIds : [],
     pinnedAt: raw.pinnedAt ?? null,
     preArchiveGroupId: raw.preArchiveGroupId ?? null,
@@ -93,6 +125,16 @@ export function canonicalToItem(c: CanonicalItem): Item {
     reminders: c.reminders,
     deadlineAt: c.deadlineAt,
     recurrence: c.recurrence,
+    googleOrigin: c.googleOrigin,
+    googleCalendarEventId: c.googleCalendarEventId ?? undefined,
+    googleIcalUid: c.googleIcalUid,
+    googleRecurrence: c.googleRecurrence ?? undefined,
+    googleRecurringSeriesId: c.googleRecurringSeriesId ?? undefined,
+    googleRecurrenceExceptions: c.googleRecurrenceExceptions ?? undefined,
+    googleCancelled: c.googleCancelled,
+    googlePulledAt: c.googlePulledAt,
+    recurrenceHold: c.recurrenceHold,
+    syncSource: c.googleOrigin === "google" ? "google" : undefined,
     tagIds: c.tagIds,
     pinnedAt: c.pinnedAt,
     preArchiveGroupId: c.preArchiveGroupId,
@@ -161,6 +203,16 @@ export function canonicalToSupabaseRow(
       recurrence: item.recurrence,
       pinnedAt: item.pinnedAt,
       groupPromptDismissed: item.groupPromptDismissed,
+      googleOrigin: item.googleOrigin,
+      googleCalendarEventId: item.googleCalendarEventId,
+      googleIcalUid: item.googleIcalUid,
+      googleRecurrence: item.googleRecurrence,
+      googleRecurringSeriesId: item.googleRecurringSeriesId,
+      googleRecurrenceExceptions: item.googleRecurrenceExceptions,
+      googleCancelled: item.googleCancelled,
+      googlePulledAt: item.googlePulledAt,
+      recurrenceHold: item.recurrenceHold,
+      syncSource: item.googleOrigin === "google" ? "google" : null,
     },
     deleted_at: item.deletedAt,
     deleted_by: item.deletedBy,

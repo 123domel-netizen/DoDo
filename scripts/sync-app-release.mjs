@@ -27,6 +27,21 @@ const version =
     }
   })();
 
+function currentGitBranch() {
+  try {
+    return execSync("git rev-parse --abbrev-ref HEAD", { encoding: "utf8" }).trim();
+  } catch {
+    return "";
+  }
+}
+
+const branch = currentGitBranch();
+const force = process.env.FORCE_RELEASE_SYNC === "1";
+if (!force && branch && branch !== "main") {
+  console.log(`release:sync skipped (branch=${branch}; tylko main ustawia app_release)`);
+  process.exit(0);
+}
+
 const url = process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL;
 const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
 

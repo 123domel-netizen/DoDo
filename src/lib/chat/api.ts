@@ -196,14 +196,21 @@ export function mapOverviewRows(rows: Row[]): ChatOverviewEntry[] {
   return filterChatListEntries(rows.map(rowToOverviewEntry));
 }
 
-export async function fetchOverview(): Promise<ChatOverviewEntry[]> {
-  if (!supabase) return [];
+export async function fetchOverviewResult(): Promise<
+  { ok: true; overview: ChatOverviewEntry[] } | { ok: false; error: string }
+> {
+  if (!supabase) return { ok: false, error: "no-supabase" };
   const { data, error } = await supabase.rpc("get_conversation_overview");
   if (error) {
     console.warn("[chat] overview fetch failed:", error.message);
-    return [];
+    return { ok: false, error: error.message };
   }
-  return mapOverviewRows((data as Row[]) ?? []);
+  return { ok: true, overview: mapOverviewRows((data as Row[]) ?? []) };
+}
+
+export async function fetchOverview(): Promise<ChatOverviewEntry[]> {
+  const result = await fetchOverviewResult();
+  return result.ok ? result.overview : [];
 }
 
 /**
@@ -345,29 +352,47 @@ export async function fetchMessagesPage(
   return { messages, hasMore: rows.length === MESSAGES_PAGE_SIZE };
 }
 
-/** Nowsze wiadomości (feed kontekstowy przewijany w dół). */
+export type MessageCursor = { createdAt: string; id?: string };
+
+/**
+ * Filtr PostgREST: strictly after (createdAt, id).
+ * Cudzysłowy wokół ISO — dwukropek w timestampie psuje `.or()`.
+ */
+export function newerMessagesOrFilter(after: MessageCursor): string | null {
+  if (!after.id) return null;
+  const ts = after.createdAt.replace(/"/g, "");
+  const id = after.id.replace(/"/g, "");
+  return `created_at.gt."${ts}",and(created_at.eq."${ts}",id.gt."${id}")`;
+}
+
+/** Nowsze wiadomości (feed kontekstowy / catch-up). Cursor (createdAt, id). */
 export async function fetchNewerMessages(
   conversationId: string,
-  after: { createdAt: string },
+  after: MessageCursor,
   limit = MESSAGES_PAGE_SIZE,
-): Promise<{ messages: ChatMessage[]; hasMore: boolean }> {
-  if (!supabase) return { messages: [], hasMore: false };
-  const { data, error } = await supabase
+): Promise<{ messages: ChatMessage[]; hasMore: boolean; ok: boolean }> {
+  if (!supabase) return { messages: [], hasMore: false, ok: false };
+  let query = supabase
     .from("messages")
     .select(MESSAGE_SELECT)
-    .eq("conversation_id", conversationId)
-    .gt("created_at", after.createdAt)
+    .eq("conversation_id", conversationId);
+  const orFilter = newerMessagesOrFilter(after);
+  query = orFilter
+    ? query.or(orFilter)
+    : query.gt("created_at", after.createdAt);
+  const { data, error } = await query
     .order("created_at", { ascending: true })
     .order("id", { ascending: true })
     .limit(limit);
   if (error) {
     console.warn("[chat] newer fetch failed:", error.message);
-    return { messages: [], hasMore: false };
+    return { messages: [], hasMore: false, ok: false };
   }
   const rows = (data as unknown as Row[]) ?? [];
   return {
     messages: rows.map((r) => rowToMessage(r, true)),
     hasMore: rows.length === limit,
+    ok: true,
   };
 }
 

@@ -23,6 +23,7 @@ import { visibleCrews } from "@/lib/projectsPreview/search";
 import type { CrewAttendance } from "@/lib/projectsPreview/types";
 import { AttendanceConfirmSheet } from "./AttendanceConfirmSheet";
 import { CrewAttendanceSheet } from "./CrewAttendanceSheet";
+import { CrewWorkReportSheet } from "./CrewWorkReportSheet";
 import { SCHEDULE_TOOLBAR_SLOT_ID } from "./ScheduleTab";
 
 interface AttendanceWeekViewProps {
@@ -128,6 +129,11 @@ export function AttendanceWeekView({
   const [editingAttendance, setEditingAttendance] =
     useState<CrewAttendance | null>(null);
   const [editingBatch, setEditingBatch] = useState<CrewAttendance[]>([]);
+  const [reportCrew, setReportCrew] = useState<{
+    crewId: string;
+    crewLabel: string;
+    company: string;
+  } | null>(null);
 
 
 
@@ -395,12 +401,34 @@ export function AttendanceWeekView({
                   onOpen={(workDate, hasEntries) =>
                     openCell(row.crewId, row.crewLabel, workDate, hasEntries)
                   }
+                  onReport={() =>
+                    setReportCrew({
+                      crewId: row.crewId,
+                      crewLabel: row.crewLabel,
+                      company: row.company,
+                    })
+                  }
                 />
               ))}
             </tbody>
           </table>
         )}
       </div>
+
+      {reportCrew ? (
+        <CrewWorkReportSheet
+          crewId={reportCrew.crewId}
+          crewLabel={reportCrew.crewLabel}
+          company={reportCrew.company}
+          initialStart={window.start}
+          initialEnd={window.end}
+          attendance={state.crewAttendance}
+          equipment={state.crewEquipmentLogs}
+          projects={state.projects}
+          projectIds={projectIds}
+          onClose={() => setReportCrew(null)}
+        />
+      ) : null}
 
       {confirm ? (
         <AttendanceConfirmSheet
@@ -504,6 +532,7 @@ function CrewRow({
   cells,
   compact,
   onOpen,
+  onReport,
 }: {
   label: string;
   company: string;
@@ -512,11 +541,19 @@ function CrewRow({
   cells: Record<string, AttendanceDayCell>;
   compact?: boolean;
   onOpen: (workDate: string, hasEntries: boolean) => void;
+  onReport: () => void;
 }) {
   return (
     <tr className="border-b border-line/40">
       <td className="sticky left-0 z-10 max-w-[10rem] bg-surface px-2 py-1">
-        <div className="truncate text-[12px] font-semibold text-ink">{label}</div>
+        <button
+          type="button"
+          onClick={onReport}
+          title="Raport czasu pracy"
+          className="block max-w-full truncate text-left text-[12px] font-semibold text-ink transition hover:text-accent"
+        >
+          {label}
+        </button>
         {company ? (
           <div className="truncate text-[10px] text-ink-faint">{company}</div>
         ) : null}

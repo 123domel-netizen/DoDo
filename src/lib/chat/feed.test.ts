@@ -6,6 +6,7 @@ import {
   findSelfNotesEntry,
   groupThreadAnnotations,
   isBoardMirrorRoot,
+  isBoardMirrorReply,
   isMuted,
   isSelfNotesConversation,
   isGroupDmConversation,
@@ -83,6 +84,14 @@ describe("upsertMessageInList", () => {
     const a = msg({ id: "a", createdAt: "2026-07-17T10:00:00.000Z" });
     const c = msg({ id: "c", createdAt: "2026-07-17T12:00:00.000Z" });
     const b = msg({ id: "b", createdAt: "2026-07-17T11:00:00.000Z" });
+    const list = upsertMessageInList(upsertMessageInList([a], c), b);
+    expect(list.map((m) => m.id)).toEqual(["a", "b", "c"]);
+  });
+
+  it("przy identycznym createdAt porządkuje po id jak zapytanie Supabase", () => {
+    const a = msg({ id: "a", createdAt: "2026-07-17T10:00:00.000Z" });
+    const c = msg({ id: "c", createdAt: "2026-07-17T10:00:00.000Z" });
+    const b = msg({ id: "b", createdAt: "2026-07-17T10:00:00.000Z" });
     const list = upsertMessageInList(upsertMessageInList([a], c), b);
     expect(list.map((m) => m.id)).toEqual(["a", "b", "c"]);
   });
@@ -792,5 +801,24 @@ describe("groupThreadAnnotations", () => {
     expect(inThread).toEqual([
       { type: "message", msg: expect.objectContaining({ id: "reply-board" }) },
     ]);
+  });
+
+  it("ukrywa usuniętą adnotację lustra tematu — kanał nie pokazuje treści", () => {
+    const reply = msg({
+      id: "reply-board",
+      body: "Linda techniczny na domki jest gotowy",
+      threadRootId: "root-board",
+      deletedAt: "2026-12-02T14:00:00.000Z",
+      payload: {
+        boardMirror: {
+          role: "reply",
+          boardId: "b1",
+          topicId: "t1",
+          sourceMessageId: "src1",
+        },
+      },
+    });
+    expect(isBoardMirrorReply(reply)).toBe(true);
+    expect(groupThreadAnnotations([reply], false)).toEqual([]);
   });
 });

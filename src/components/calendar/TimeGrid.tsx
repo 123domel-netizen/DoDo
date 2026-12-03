@@ -675,7 +675,7 @@ export function TimeGrid({
                     : `linear-gradient(180deg, ${tint(color, 0.26)}, ${tint(color, 0.16)})`,
                   borderColor: tint(color, 0.55),
                   boxShadow: `inset 2px 0 0 ${color}`,
-                  opacity: vis.shared ? vis.opacity : dim ? 0.5 : 1,
+                  opacity: vis.opacity,
                 };
                 const title = (
                   <span
@@ -903,7 +903,7 @@ function OffHoursBand({
                   onClick={() => onOpen(it.id)}
                   title={`${it.title} · ${fmtTime(it.start)}`}
                   className="flex max-w-full items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] font-semibold text-ink"
-                  style={{ background: tint(color, 0.22), opacity: vis.shared ? vis.opacity : 1 }}
+                  style={{ background: tint(color, 0.22), opacity: vis.opacity }}
                 >
                   <span
                     className="inline-block h-1.5 w-1.5 shrink-0 rounded-full"

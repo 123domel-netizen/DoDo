@@ -234,6 +234,20 @@ describe("filterTopicsByTextQuery", () => {
       filterTopicsByTextQuery(list, { title: "ogrod", locality: "Więcbork" }).map((t) => t.id),
     ).toEqual([]);
   });
+
+  it("podtemat znajduje się po kodzie nadrzędnego i po złożonym kodzie", () => {
+    const nested = [
+      topic("root", { title: "Linda", code: "N01" }),
+      topic("child", { title: "Vestino Blok", parentId: "root", code: "A" }),
+      topic("plain", { title: "Bez kodu", parentId: "root" }),
+    ];
+    expect(filterTopicsByTextQuery(nested, { code: "n01" }).map((t) => t.id)).toEqual([
+      "root",
+      "child",
+      "plain",
+    ]);
+    expect(filterTopicsByTextQuery(nested, { code: "n01-a" }).map((t) => t.id)).toEqual(["child"]);
+  });
 });
 
 describe("collectTopicLocalities", () => {

@@ -280,6 +280,21 @@ export function normalizeTopicCode(raw: string): string | null {
   return t.slice(0, TOPIC_CODE_MAX);
 }
 
+/**
+ * Kod na li?cie / w nag?ówku: temat g?ówny = w?asny kod.
+ * Podtemat = kod nadrz?dnego, a gdy podtemat ma swój — `NADRZ?DNY-W?ASNY`.
+ */
+export function displayTopicCode(
+  topic: Pick<BoardTopic, "code" | "parentId">,
+  parent: Pick<BoardTopic, "code"> | null | undefined,
+): string | null {
+  const own = (topic.code ?? "").trim() || null;
+  if (!topic.parentId) return own;
+  const parentCode = (parent?.code ?? "").trim() || null;
+  if (parentCode && own) return `${parentCode}-${own}`;
+  return parentCode ?? own;
+}
+
 /** Miejscowo?? tematu: trim, max 80; pusty ? null. */
 export function normalizeTopicLocality(raw: string): string | null {
   const t = raw.replace(/\s+/g, " ").trim();

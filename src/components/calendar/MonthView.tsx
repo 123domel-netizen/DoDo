@@ -6,7 +6,7 @@ import { fmt, fmtTime, tint } from "@/lib/format";
 import { itemCoversCalendarDay } from "@/lib/allDay";
 import { weekendColumnBg } from "@/lib/weekend";
 import { groupIdForNewItem } from "@/lib/groups";
-import { isSharedItem, SHARE_CALENDAR_COLOR, SHARE_CALENDAR_OPACITY } from "@/lib/share";
+import { itemVisual } from "@/lib/itemVisual";
 import type { ReminderMarker } from "@/lib/reminders";
 import type { DeadlineMarker } from "@/lib/deadlines";
 import { deadlineIconDimmed, deadlineTooltipTitle } from "@/lib/deadlines";
@@ -165,9 +165,8 @@ export function MonthView({
                     );
                   }
                   const it = entry.item;
-                  const shared = isSharedItem(it);
-                  const g = !shared && it.groupId ? groups[it.groupId] : undefined;
-                  const color = shared ? SHARE_CALENDAR_COLOR : (g?.color ?? "#0b6e99");
+                  const vis = itemVisual(it, groups);
+                  const color = vis.color;
                   return (
                     <button
                       key={it.id}
@@ -177,12 +176,12 @@ export function MonthView({
                         setEditing(it.id);
                       }}
                       className={`flex w-full items-center gap-1 truncate rounded px-1.5 py-0.5 text-left text-[11px] text-ink ${
-                        shared ? "border border-dashed border-line" : ""
+                        vis.shared ? "border border-dashed border-line" : ""
                       }`}
                       style={{
                         background: tint(color, 0.18),
                         boxShadow: `inset 2px 0 0 ${color}`,
-                        opacity: shared ? SHARE_CALENDAR_OPACITY : it.done ? 0.5 : 1,
+                        opacity: vis.opacity,
                       }}
                     >
                       {!it.allDay && <span className="text-ink-faint">{fmtTime(it.start)}</span>}

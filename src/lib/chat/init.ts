@@ -12,7 +12,9 @@ import * as api from "@/lib/chat/api";
 import {
   addBoardConversationRef,
   emitBoardChatEvent,
+  forwardBoardTopicConversationTouch,
   getBoardConversationRef,
+  isBoardTopicConversationChange,
 } from "@/lib/chat/boardBridge";
 import { uploadAttachmentsForMessage, uploadChannelIcon } from "@/lib/chat/upload";
 import {
@@ -26,6 +28,20 @@ import {
   pushChatNotifyDigest,
 } from "@/lib/chat/notifyDigest";
 import { isMuted } from "@/lib/chat/feed";
+import {
+  getChatCatchUpDiagnostics,
+  getNeedsChatCatchUp,
+  handleConversationRealtimeUpdate,
+  installChatCatchUpDomListeners,
+  noteChatMessageInsert,
+  noteChatRealtimeStatus,
+  noteOverviewApplied,
+  resetChatCatchUpSession,
+  runChatCatchUp,
+  runPeriodicOverviewRefresh,
+  scheduleVisibleCatchUp,
+  setChatCatchUpRuntime,
+} from "@/lib/chat/chatCatchUp";
 import {
   enqueuePingFromRow,
   type ChatPingRow,
@@ -51,7 +67,6 @@ import type {
 import {
   CHAT_OVERVIEW_REALTIME_DEBOUNCE_MS,
   CHAT_OVERVIEW_STALE_MS,
-  CHAT_REALTIME_CATCHUP_MS,
   CHAT_RECONCILE_INTERVAL_MS,
 } from "@/lib/chat/refreshConstants";
 
@@ -67,7 +82,6 @@ let channel: RealtimeChannel | null = null;
 let overviewTimer: ReturnType<typeof setTimeout> | null = null;
 let resubscribeTimer: ReturnType<typeof setTimeout> | null = null;
 let reconcileInterval: ReturnType<typeof setInterval> | null = null;
-let reconcileInFlight = false;
 /** Inkrementowane przy teardown — ignoruj stare callbacki statusu kanału. */
 let channelGeneration = 0;
 const readTimers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -78,8 +92,6 @@ const RECONCILE_INTERVAL_MS = CHAT_RECONCILE_INTERVAL_MS;
 const OVERVIEW_REALTIME_DEBOUNCE_MS = CHAT_OVERVIEW_REALTIME_DEBOUNCE_MS;
 const OVERVIEW_STALE_MS = CHAT_OVERVIEW_STALE_MS;
 
-let lastOverviewAt = 0;
-let overviewInFlight = false;
 let chatRealtimeLostAt: number | null = null;
 
 function documentVisible(): boolean {
@@ -99,32 +111,39 @@ export async function refreshChat() {
   const st = useChatStore.getState();
   st.setProfiles(profiles);
   st.setOverview(overview);
-  lastOverviewAt = Date.now();
+  noteOverviewApplied();
+}
+
+function bindChatCatchUpRuntime() {
+  setChatCatchUpRuntime({
+    getUserId: () => currentUserId,
+    chatAvailable: () => api.chatAvailable(),
+    documentVisible,
+    fetchOverviewResult: () => api.fetchOverviewResult(),
+    fetchNewerMessages: (conversationId, after) =>
+      api.fetchNewerMessages(conversationId, after),
+    loadConversationMessages,
+    getOverview: () => useChatStore.getState().overview,
+    setOverview: (overview) => useChatStore.getState().setOverview(overview),
+    getActiveConversationId: () => useChatStore.getState().activeConversationId,
+    getConvMessages: (id) => useChatStore.getState().messagesByConv[id] ?? [],
+    applyIncoming: (msg) => {
+      useChatStore.getState().applyIncomingMessage(msg, documentVisible());
+    },
+    upsertConvMessages: (id, messages) => {
+      useChatStore.getState().upsertConvMessages(id, messages);
+    },
+    hasBoardRef: (id) => Boolean(getBoardConversationRef(id)),
+  });
 }
 
 async function refreshOverview(opts?: { force?: boolean }) {
   if (!api.chatAvailable() || !currentUserId) return;
-  if (!opts?.force && !documentVisible()) return;
-  if (overviewInFlight) return;
-  overviewInFlight = true;
-  try {
-    const { tryAcquireAutoPullLeadership } = await import("@/lib/cloudPullCrossTab");
-    const lock = await tryAcquireAutoPullLeadership(
-      currentUserId,
-      async () => {
-        const overview = await api.fetchOverview();
-        useChatStore.getState().setOverview(overview);
-        lastOverviewAt = Date.now();
-        return overview;
-      },
-      "chat-overview",
-    );
-    if (!lock.acquired && import.meta.env.DEV) {
-      console.info("[chat-overview] skipped cross-tab");
-    }
-  } finally {
-    overviewInFlight = false;
+  if (opts?.force || getNeedsChatCatchUp()) {
+    await runChatCatchUp({ source: "manual", includeOverview: true });
+    return;
   }
+  await runPeriodicOverviewRefresh();
 }
 
 export function scheduleOverviewRefresh(delayMs = OVERVIEW_REALTIME_DEBOUNCE_MS) {
@@ -137,59 +156,36 @@ export function scheduleOverviewRefresh(delayMs = OVERVIEW_REALTIME_DEBOUNCE_MS)
 
 /** Test/diagnostics */
 export function getChatOverviewRefreshDiagnostics() {
+  const catchUp = getChatCatchUpDiagnostics();
   return {
-    lastOverviewAt,
-    overviewInFlight,
+    lastOverviewAt: catchUp.lastOverviewAt,
+    overviewInFlight: catchUp.inFlight,
     reconcileIntervalMs: RECONCILE_INTERVAL_MS,
     staleMs: OVERVIEW_STALE_MS,
     chatRealtimeLostAt,
+    needsChatCatchUp: catchUp.needsChatCatchUp,
+    channelStatus: catchUp.channelStatus,
+    lastInsertAt: catchUp.lastInsertAt,
+    lastInsertConversationId: catchUp.lastInsertConversationId,
+    lastInsertMessageId: catchUp.lastInsertMessageId,
+    lastCatchUpSkip: catchUp.lastCatchUpSkip,
+    visible: catchUp.visible,
+    crossTabBlocked: catchUp.crossTabBlocked,
   };
 }
 
-/** Dociągnij brakujące wiadomości aktywnej rozmowy (gdy realtime coś zgubił). */
-async function reconcileActiveConversation() {
-  if (!api.chatAvailable() || !currentUserId || reconcileInFlight) return;
-  const st = useChatStore.getState();
-  const convId = st.activeConversationId;
-  if (!convId) return;
-
-  reconcileInFlight = true;
-  try {
-    const msgs = st.messagesByConv[convId] ?? [];
-    if (msgs.length === 0) {
-      await loadConversationMessages(convId);
-      return;
-    }
-    let after = msgs[msgs.length - 1]!.createdAt;
-    for (let i = 0; i < 5; i++) {
-      const { messages, hasMore } = await api.fetchNewerMessages(convId, {
-        createdAt: after,
-      });
-      if (!messages.length) break;
-      const store = useChatStore.getState();
-      store.upsertConvMessages(convId, messages);
-      for (const m of messages) {
-        store.applyIncomingMessage(m, documentVisible());
-      }
-      after = messages[messages.length - 1]!.createdAt;
-      if (!hasMore) break;
-    }
-  } finally {
-    reconcileInFlight = false;
-  }
-}
-
 async function reconcileChatLive(opts?: { forceOverview?: boolean }) {
-  // Timer 5 min: overview tylko gdy stale (≥ OVERVIEW_STALE_MS) lub force
-  // (np. długa przerwa RT). Świeży overview z Realtime → pomijamy RPC.
   const force = Boolean(opts?.forceOverview);
-  const now = Date.now();
+  const diag = getChatCatchUpDiagnostics();
   const overviewStale =
-    force || !lastOverviewAt || now - lastOverviewAt >= OVERVIEW_STALE_MS;
-  await Promise.all([
-    overviewStale ? refreshOverview({ force }) : Promise.resolve(),
-    reconcileActiveConversation(),
-  ]);
+    force ||
+    getNeedsChatCatchUp() ||
+    !diag.lastOverviewAt ||
+    Date.now() - diag.lastOverviewAt >= OVERVIEW_STALE_MS;
+  await runChatCatchUp({
+    source: "interval",
+    includeOverview: overviewStale,
+  });
 }
 
 function startReconcileInterval() {
@@ -203,17 +199,6 @@ function startReconcileInterval() {
 function stopReconcileInterval() {
   if (reconcileInterval) clearInterval(reconcileInterval);
   reconcileInterval = null;
-}
-
-function maybeRefreshOverviewOnVisible() {
-  if (!documentVisible() || !currentUserId) return;
-  const now = Date.now();
-  const stale = !lastOverviewAt || now - lastOverviewAt >= OVERVIEW_STALE_MS;
-  const longDisconnect =
-    chatRealtimeLostAt != null && now - chatRealtimeLostAt >= CHAT_REALTIME_CATCHUP_MS;
-  if (stale || longDisconnect) {
-    void refreshOverview();
-  }
 }
 
 // ---------------------------------------------------------------------------
@@ -1243,7 +1228,19 @@ export async function deleteChatMessage(msg: ChatMessage) {
     return;
   }
   if (!st.userId) return;
-  st.markMessageState({ ...msg, deletedAt: new Date().toISOString() });
+  const deletedAt = new Date().toISOString();
+  st.markMessageState({ ...msg, deletedAt });
+  const mirrors = Object.values(st.messagesByConv).flatMap((list) =>
+    list.filter(
+      (m) =>
+        !m.deletedAt &&
+        m.payload?.boardMirror?.role === "reply" &&
+        m.payload.boardMirror.sourceMessageId === msg.id,
+    ),
+  );
+  for (const mirror of mirrors) {
+    useChatStore.getState().markMessageState({ ...mirror, deletedAt });
+  }
   const { error } = await api.softDeleteMessage(msg.id, st.userId);
   if (error) {
     console.warn("[chat] delete failed:", error);
@@ -1585,7 +1582,12 @@ async function setupRealtime(userId: string) {
       "postgres_changes",
       { event: "INSERT", schema: "public", table: "messages" },
       (payload) => {
-        handleIncomingMessage(api.rowToMessage(payload.new as Record<string, unknown>, false));
+        const msg = api.rowToMessage(payload.new as Record<string, unknown>, false);
+        noteChatMessageInsert({
+          conversationId: msg.conversationId,
+          messageId: msg.id,
+        });
+        handleIncomingMessage(msg);
       },
     )
     .on(
@@ -1658,29 +1660,38 @@ async function setupRealtime(userId: string) {
       "postgres_changes",
       { event: "*", schema: "public", table: "conversations" },
       (payload) => {
-        // Rozmowy tematów Tablic nie należą do czatu — pomijamy (obsługuje je
-        // moduł Tablice przez własny kanał realtime).
         const changed = (payload.new ?? payload.old) as Record<string, unknown> | null;
-        if (changed?.kind === "board_topic") return;
-        // last_message_at podbija applyIncomingMessage; refresh tylko przy
-        // realnych zmianach (nazwa/archiwizacja/nowa rozmowa).
-        if (payload.eventType === "UPDATE") {
-          const row = payload.new as Record<string, unknown>;
-          const prev = (payload.old ?? null) as Record<string, unknown> | null;
-          const entry = useChatStore
-            .getState()
-            .overview.find((c) => c.id === (row.id as string));
-          const archivedChanged =
-            (row.archived_at ?? null) !== (prev?.archived_at ?? null) ||
-            (row.channel_archived_at ?? null) !== (prev?.channel_archived_at ?? null);
-          const nameChanged =
-            !entry || entry.name !== ((row.name as string | null) ?? null);
-          if (entry && !nameChanged && !archivedChanged && !row.archived_at) {
-            // Typowy bump last_message_at — lista i tak odświeża się z wiadomości.
-            return;
-          }
+        if (!changed?.id) return;
+        const kind = (changed.kind as string | null | undefined) ?? null;
+        const conversationId = changed.id as string;
+        if (isBoardTopicConversationChange(kind, conversationId)) {
+          // Tablice: membership → scheduleReload. Czat: zero overview.
+          forwardBoardTopicConversationTouch(conversationId);
+          return;
         }
-        scheduleOverviewRefresh();
+        void (async () => {
+          if (payload.eventType === "UPDATE") {
+            const row = payload.new as Record<string, unknown>;
+            const action = await handleConversationRealtimeUpdate({
+              kind,
+              conversationId: row.id as string,
+              lastMessageAt:
+                (row.last_message_at as string | null | undefined) ?? null,
+            });
+            if (action === "catch-up-messages") return;
+            const prev = (payload.old ?? null) as Record<string, unknown> | null;
+            const entry = useChatStore
+              .getState()
+              .overview.find((c) => c.id === (row.id as string));
+            const archivedChanged =
+              (row.archived_at ?? null) !== (prev?.archived_at ?? null) ||
+              (row.channel_archived_at ?? null) !== (prev?.channel_archived_at ?? null);
+            const nameChanged =
+              !entry || entry.name !== ((row.name as string | null) ?? null);
+            if (entry && !nameChanged && !archivedChanged) return;
+          }
+          scheduleOverviewRefresh();
+        })();
       },
     )
     .on(
@@ -1760,13 +1771,11 @@ async function setupRealtime(userId: string) {
     .subscribe((status) => {
       if (gen !== channelGeneration) return;
       if (status === "SUBSCRIBED") {
-        const lostAt = chatRealtimeLostAt;
-        chatRealtimeLostAt = null;
-        const longOutage =
-          lostAt != null && Date.now() - lostAt >= CHAT_REALTIME_CATCHUP_MS;
-        // Krótki reconnect: bez pełnego overview; długi: jeden catch-up.
-        if (longOutage) void reconcileChatLive({ forceOverview: true });
-        else void reconcileActiveConversation();
+        noteChatRealtimeStatus("SUBSCRIBED");
+        void runChatCatchUp({
+          source: "realtime-reconnect",
+          includeOverview: getNeedsChatCatchUp(),
+        });
         return;
       }
       if (
@@ -1775,6 +1784,7 @@ async function setupRealtime(userId: string) {
         status === "CLOSED"
       ) {
         console.warn("[chat] realtime status:", status);
+        noteChatRealtimeStatus(status);
         if (chatRealtimeLostAt == null) chatRealtimeLostAt = Date.now();
         scheduleRealtimeResubscribe(userId);
       }
@@ -1821,7 +1831,14 @@ async function handleChatUser(userId: string | null) {
   teardownRealtime();
   stopPresence();
   stopReconcileInterval();
+  if (overviewTimer) {
+    clearTimeout(overviewTimer);
+    overviewTimer = null;
+  }
+  resetChatCatchUpSession();
+  chatRealtimeLostAt = null;
   currentUserId = userId;
+  bindChatCatchUpRuntime();
   await switchChatPersistUser(userId);
   if (!userId || !api.chatAvailable()) return;
   await refreshChat();
@@ -1836,6 +1853,8 @@ export function initChat() {
   if (booted) return;
   booted = true;
   if (!api.chatAvailable() || !supabase) return;
+  bindChatCatchUpRuntime();
+  installChatCatchUpDomListeners();
 
   // Punkt styku z resztą aplikacji: authUserId w głównym store.
   useStore.subscribe((state) => {
@@ -1863,12 +1882,11 @@ export function initChat() {
         teardownRealtime();
         void setupRealtime(currentUserId);
       }
-      maybeRefreshOverviewOnVisible();
+      scheduleVisibleCatchUp("visibility");
     });
     document.addEventListener("visibilitychange", () => {
       if (document.visibilityState === "visible") {
         void flushOutbox();
-        maybeRefreshOverviewOnVisible();
         void presenceBeat();
       }
     });

@@ -21,6 +21,19 @@ export type CloudPullBroadcastMessage =
       ok: boolean;
       at: number;
       successfulSnapshotAt?: number;
+    }
+  | {
+      type: "chat-catchup";
+      userId: string;
+      tabId: string;
+      at: number;
+      ok: boolean;
+      lastOverviewAt: number;
+      /** Snapshot listy rozmów — follower aplikuje bez RPC. */
+      overview?: unknown;
+      conversationId?: string;
+      messageIds?: string[];
+      bypassedCrossTab?: boolean;
     };
 
 export type CrossTabLockResult<T> =

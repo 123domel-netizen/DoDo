@@ -509,6 +509,10 @@ export function isBoardMirrorRoot(msg: ChatMessage | null | undefined): boolean 
   return msg?.payload?.boardMirror?.role === "root";
 }
 
+export function isBoardMirrorReply(msg: ChatMessage | null | undefined): boolean {
+  return msg?.payload?.boardMirror?.role === "reply";
+}
+
 /**
  * Element feedu głównego: zwykła wiadomość albo grupa kolejnych adnotacji
  * z tego samego wątku (bez przerwy innymi wiadomościami).
@@ -546,13 +550,15 @@ export function groupThreadAnnotations(
       i += 1;
       continue;
     }
-    const group: ChatMessage[] = [m];
-    let j = i + 1;
+    const group: ChatMessage[] = [];
+    let j = i;
     while (j < messages.length && messages[j]!.threadRootId === rootId) {
-      group.push(messages[j]!);
+      const cand = messages[j]!;
+      // Usunięte odpowiedzi (w tym lustro tematu Tablicy) nie zostają w kanale.
+      if (!cand.deletedAt && !isBoardMirrorRoot(cand)) group.push(cand);
       j += 1;
     }
-    out.push({ type: "threadGroup", rootId, messages: group });
+    if (group.length) out.push({ type: "threadGroup", rootId, messages: group });
     i = j;
   }
   return out;

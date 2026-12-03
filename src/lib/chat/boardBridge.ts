@@ -77,3 +77,23 @@ export function setBoardChatListener(fn: BoardChatListener | null): void {
 export function emitBoardChatEvent(event: BoardChatEvent): void {
   listener?.(event);
 }
+
+/**
+ * conversations UPDATE dla tematu Tablicy: nie aktualizuje listy Czatu,
+ * ale invaliduje Tablice przez istniejącą ścieżkę membership → scheduleReload.
+ * Brak ref = Tablice nie śledzą tej rozmowy w tej karcie — bez dodatkowego RPC.
+ */
+export function forwardBoardTopicConversationTouch(conversationId: string): boolean {
+  const ref = getBoardConversationRef(conversationId);
+  if (!ref) return false;
+  emitBoardChatEvent({ type: "membership", conversationId, ref });
+  return true;
+}
+
+/** Czy conversations-change należy do Tablic (nie do overview Czatu). */
+export function isBoardTopicConversationChange(
+  kind: string | null | undefined,
+  conversationId: string,
+): boolean {
+  return kind === "board_topic" || Boolean(getBoardConversationRef(conversationId));
+}

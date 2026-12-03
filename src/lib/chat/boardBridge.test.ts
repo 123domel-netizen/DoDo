@@ -4,7 +4,9 @@ import {
   clearBoardConversationRefs,
   emitBoardChatEvent,
   filterChatListEntries,
+  forwardBoardTopicConversationTouch,
   getBoardConversationRef,
+  isBoardTopicConversationChange,
   isChatListConversationKind,
   setBoardChatListener,
   setBoardConversationRefs,
@@ -66,6 +68,32 @@ describe("rejestr rozmów Tablic i szyna zdarzeń", () => {
     setBoardConversationRefs([["c9", { boardId: "b9", topicId: "t9" }]]);
     expect(getBoardConversationRef("c1")).toBeUndefined();
     expect(getBoardConversationRef("c9")?.topicId).toBe("t9");
+  });
+
+  it("conversations UPDATE board_topic nie trafia na listę Czatu, ale invaliduje Tablice", () => {
+    const seen: BoardChatEvent[] = [];
+    setBoardChatListener((e) => seen.push(e));
+    addBoardConversationRef("board-conv", { boardId: "b1", topicId: "t1" });
+
+    expect(isChatListConversationKind("board_topic")).toBe(false);
+    expect(isBoardTopicConversationChange("board_topic", "board-conv")).toBe(true);
+    expect(
+      filterChatListEntries([{ kind: "board_topic" as const }, { kind: "dm" as const }]).map(
+        (e) => e.kind,
+      ),
+    ).toEqual(["dm"]);
+
+    expect(forwardBoardTopicConversationTouch("board-conv")).toBe(true);
+    expect(seen).toEqual([
+      {
+        type: "membership",
+        conversationId: "board-conv",
+        ref: { boardId: "b1", topicId: "t1" },
+      },
+    ]);
+
+    expect(forwardBoardTopicConversationTouch("unknown-conv")).toBe(false);
+    expect(seen).toHaveLength(1);
   });
 
   it("dostarcza zdarzenia do słuchacza i milczy bez słuchacza", () => {

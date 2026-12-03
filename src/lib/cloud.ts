@@ -176,6 +176,16 @@ function itemToRow(item: Item, payloadExtras?: Record<string, unknown>) {
       googleRecurringSeriesId: item.googleRecurringSeriesId ?? null,
       googleRecurrenceExceptions: item.googleRecurrenceExceptions,
       googleCalendarEventId: item.googleCalendarEventId ?? null,
+      googleIcalUid: item.googleIcalUid ?? null,
+      googleOrigin: item.googleOrigin ?? null,
+      googleCancelled: item.googleCancelled ?? false,
+      googlePulledAt: item.googlePulledAt ?? null,
+      recurrenceHold: item.recurrenceHold ?? null,
+      syncSource:
+        item.googleOrigin === "google" ||
+        (item.googleOrigin !== "dodo" && item.syncSource === "google")
+          ? "google"
+          : null,
       groupPromptDismissed: item.groupPromptDismissed ?? false,
       tagIds: item.tagIds ?? [],
       recurrence: item.recurrence ?? null,
@@ -222,7 +232,22 @@ function rowToItem(row: Record<string, unknown>, shareRole: Item["shareRole"] = 
     googleRecurrenceExceptions:
       (payload.googleRecurrenceExceptions as Item["googleRecurrenceExceptions"]) ?? undefined,
     googleCalendarEventId: (payload.googleCalendarEventId as string | undefined) ?? undefined,
-    syncSource: (payload.syncSource as Item["syncSource"]) ?? undefined,
+    googleIcalUid: (payload.googleIcalUid as string | null) ?? null,
+    googleOrigin:
+      payload.googleOrigin === "dodo" || payload.googleOrigin === "google"
+        ? payload.googleOrigin
+        : payload.syncSource === "google"
+          ? "google"
+          : null,
+    googleCancelled: Boolean(payload.googleCancelled),
+    googlePulledAt: (payload.googlePulledAt as string | null) ?? null,
+    recurrenceHold: payload.recurrenceHold === "next-only" ? "next-only" : null,
+    syncSource:
+      payload.googleOrigin === "dodo"
+        ? undefined
+        : payload.googleOrigin === "google" || payload.syncSource === "google"
+          ? "google"
+          : ((payload.syncSource as Item["syncSource"]) ?? undefined),
     ownerUserId,
     shareRole,
     groupPromptDismissed: (payload.groupPromptDismissed as boolean) ?? false,
