@@ -382,6 +382,9 @@ export function ItemEditorPanel() {
             shareMode ? "cursor-default opacity-90" : ""
           }`}
         />
+        {(it.googleOrigin === "google" || (it.syncSource === "google" && it.googleOrigin !== "dodo")) && (
+          <p className="-mt-2 mb-3 text-xs text-ink-faint">Z Google — edycja tytułu i czasu wraca do kalendarza</p>
+        )}
 
         {/* Time */}
         <div className="-mx-2 flex w-[calc(100%+1rem)] items-start gap-3 rounded-lg px-2 py-2">

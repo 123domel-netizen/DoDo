@@ -64,15 +64,16 @@ export function MobileMonthView({
   const dotsByDay = useMemo(() => {
     const map = new Map<
       number,
-      { markers: { color: string; task: boolean }[]; deadline: boolean }
+      { markers: { color: string; task: boolean; opacity: number }[]; deadline: boolean }
     >();
     for (const day of days) {
       const key = startOfDay(day).getTime();
-      const markers: { color: string; task: boolean }[] = [];
+      const markers: { color: string; task: boolean; opacity: number }[] = [];
       for (const it of items) {
         if (bandIds.has(it.id) || !itemCoversCalendarDay(it, day)) continue;
         if (markers.length >= 3) break;
-        markers.push({ color: itemVisual(it, groups).color, task: it.type === "task" });
+        const vis = itemVisual(it, groups);
+        markers.push({ color: vis.color, task: it.type === "task", opacity: vis.opacity });
       }
       const deadline = deadlineMarkers.some((m) => isSameDay(m.at, day));
       map.set(key, { markers, deadline });
@@ -174,7 +175,7 @@ export function MobileMonthView({
                             <span
                               key={i}
                               className={m.task ? "h-1 w-1 rounded-sm" : "h-1 w-1 rounded-full"}
-                              style={{ background: m.color }}
+                              style={{ background: m.color, opacity: m.opacity }}
                               aria-hidden
                             />
                           ))}

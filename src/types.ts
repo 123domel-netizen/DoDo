@@ -132,9 +132,19 @@ export interface Item {
   googleRecurringSeriesId?: string;
   googleRecurrenceExceptions?: GoogleRecurrenceException[];
   googleCalendarEventId?: string;
+  /** UID iCalendar — wskazówka, nie unikalny klucz. */
+  googleIcalUid?: string | null;
+  /** Skąd powstało wydarzenie. `google` = wczytane, rysowane jako wyszarzone. */
+  googleOrigin?: "dodo" | "google" | null;
+  /** Anulowane po stronie Google. Nie jest tombstone'em — da się to cofnąć. */
+  googleCancelled?: boolean;
+  /** updatedAt naniesione z importu. Edycja użytkownika jest nowsza i dopiero wtedy wraca do Google. */
+  googlePulledAt?: string | null;
+  /** Reguła Google zbyt gęsta albo niezrozumiała — trzymamy tylko najbliższe wystąpienie. */
+  recurrenceHold?: "next-only" | null;
   /** Lokalna powtarzalność (generowanie wystąpień w locie). */
   recurrence?: ItemRecurrence | null;
-  /** "google" gdy element pochodzi z importu Google (tylko do odczytu). */
+  /** "google" gdy element pochodzi z importu Google (cykl tylko do odczytu). */
   syncSource?: "local" | "google";
   /** Właściciel rekordu w chmurze (user_id). */
   ownerUserId?: string;

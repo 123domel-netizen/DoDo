@@ -50,6 +50,7 @@ export function useTodayDashboardData(opts?: { eventsTarget?: number }) {
             itemMatchesGroupFilter(it, activeGroupFilter, "dashboard") &&
             it.hasDueDate &&
             it.showInCalendar &&
+            !it.googleCancelled &&
             (inArchiveView || !(itemSupportsTodoDone(it) && it.done)),
         )
         .map(withNormalizedAllDay),

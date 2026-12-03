@@ -18,6 +18,7 @@ import {
 import { fmt, tint } from "@/lib/format";
 import { groupIdForNewItem } from "@/lib/groups";
 import { isSharedItem, SHARE_CALENDAR_COLOR } from "@/lib/share";
+import { itemVisual } from "@/lib/itemVisual";
 import { effectiveReminders } from "@/lib/reminders";
 import { effectiveTagIds, resolveItemTags } from "@/lib/tags";
 import { baseItemId } from "@/lib/itemId";
@@ -357,6 +358,19 @@ export function DashboardEventRow({
 }) {
   const shared = isSharedItem(item);
   const color = shared ? SHARE_CALENDAR_COLOR : (group?.color ?? "#4A8FC4");
+  const vis = itemVisual(
+    item,
+    item.groupId && group
+      ? {
+          [item.groupId]: {
+            id: item.groupId,
+            name: group.name,
+            color: group.color,
+            sortOrder: 0,
+          },
+        }
+      : {},
+  );
   const reminderCount = effectiveReminders(item).length;
   const hasChecklist = item.checklist.length > 0;
   const recurring = hasRecurrence(item);
@@ -433,10 +447,11 @@ export function DashboardEventRow({
   if (canToggleDone) {
     return (
       <div
-        className={`group flex w-full min-w-0 items-center gap-1.5 rounded-md border border-line/50 bg-surface-raised/30 px-1.5 py-1 text-left transition hover:bg-surface-overlay ${
-          shared ? "opacity-[0.72]" : ""
-        }`}
-        style={{ borderLeft: `3px solid ${item.done ? "var(--line-strong-hex)" : color}` }}
+        className="group flex w-full min-w-0 items-center gap-1.5 rounded-md border border-line/50 bg-surface-raised/30 px-1.5 py-1 text-left transition hover:bg-surface-overlay"
+        style={{
+          borderLeft: `3px solid ${item.done ? "var(--line-strong-hex)" : color}`,
+          opacity: vis.opacity,
+        }}
       >
         {timeCol}
         {body}
@@ -448,10 +463,8 @@ export function DashboardEventRow({
     <button
       type="button"
       onClick={onOpen}
-      className={`group flex w-full min-w-0 items-center gap-1.5 rounded-md border border-line/50 bg-surface-raised/30 px-1.5 py-1 text-left transition hover:bg-surface-overlay ${
-        shared ? "opacity-[0.72]" : ""
-      }`}
-      style={{ borderLeft: `3px solid ${color}` }}
+      className="group flex w-full min-w-0 items-center gap-1.5 rounded-md border border-line/50 bg-surface-raised/30 px-1.5 py-1 text-left transition hover:bg-surface-overlay"
+      style={{ borderLeft: `3px solid ${color}`, opacity: vis.opacity }}
     >
       {timeCol}
       {body}

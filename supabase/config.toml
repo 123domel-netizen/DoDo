@@ -50,3 +50,15 @@ verify_jwt = true
 # PING w rozmowie — klient wywołuje z sesją; RPC send_ping + Web Push.
 [functions.send-ping]
 verify_jwt = true
+
+# OAuth Google: callback GET nie niesie JWT. Start sprawdza sesję w kodzie.
+[functions.google-oauth]
+verify_jwt = false
+
+# Sync: klient z sesją albo cron z x-google-cron-secret. Oba sprawdza funkcja.
+[functions.google-sync]
+verify_jwt = false
+
+# Webhook Google Calendar — bez sesji Supabase, tylko zapisany channel id.
+[functions.google-webhook]
+verify_jwt = false

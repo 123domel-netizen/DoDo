@@ -7,6 +7,7 @@ import {
 } from "@/lib/syncv3/activeFlag";
 import { wakeSyncV3Worker } from "@/lib/syncv3/wake";
 import { commitDomainMutation } from "@/lib/syncv3/domains";
+import { scheduleGooglePush } from "@/lib/googleCalendar/client";
 import { useStore } from "@/state/store";
 import type { Item } from "@/types";
 
@@ -85,6 +86,7 @@ export async function persistItemViaSyncV3(
     },
     wakeWorker: () => wakeSyncV3Worker(),
   });
+  if (result.item) scheduleGooglePush(result.item);
   return result.item;
 }
 

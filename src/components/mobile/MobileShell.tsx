@@ -52,6 +52,7 @@ import { OrgSettings } from "@/components/settings/OrgSettings";
 import { AppAdminSettings } from "@/components/settings/AppAdminSettings";
 import { TagsSettings } from "@/components/settings/TagsSettings";
 import { SyncSettings } from "@/components/settings/SyncSettings";
+import { GoogleSettings } from "@/components/settings/GoogleSettings";
 import { useChatStore } from "@/lib/chat/store";
 import { setAttendanceLaunchIntent } from "@/lib/projectsPreview/attendanceLaunch";
 import { findSelfNotesEntry, totalUnread } from "@/lib/chat/feed";
@@ -107,7 +108,7 @@ export function MobileShell() {
   };
   const [sheet, setSheet] = useState<boolean>(false);
   const [settingsTab, setSettingsTab] = useState<
-    "view" | "org" | "contacts" | "tags" | "sync" | "admin"
+    "view" | "org" | "contacts" | "tags" | "sync" | "google" | "admin"
   >("view");
   const isAppAdmin = useStore((s) => s.isAppAdmin);
   const [showManage, setShowManage] = useState(false);
@@ -578,6 +579,7 @@ export function MobileShell() {
                   { id: "contacts" as const, label: "Kontakty" },
                   { id: "tags" as const, label: "Tagi" },
                   ...(cloudEnabled ? [{ id: "sync" as const, label: "Sync" }] : []),
+                  ...(cloudEnabled ? [{ id: "google" as const, label: "Google" }] : []),
                   ...(isAppAdmin ? [{ id: "admin" as const, label: "Admin" }] : []),
                 ] as { id: typeof settingsTab; label: string }[]
               ).map((tab) => (
@@ -606,6 +608,8 @@ export function MobileShell() {
               <TagsSettings />
             ) : settingsTab === "admin" ? (
               <AppAdminSettings />
+            ) : settingsTab === "google" ? (
+              <GoogleSettings />
             ) : (
               <SyncSettings />
             )}

@@ -50,6 +50,15 @@ export interface CanonicalItem {
   reminders: Item["reminders"];
   deadlineAt: string | null;
   recurrence: Item["recurrence"];
+  googleOrigin: "dodo" | "google" | null;
+  googleCalendarEventId: string | null;
+  googleIcalUid: string | null;
+  googleRecurrence: string[] | null;
+  googleRecurringSeriesId: string | null;
+  googleRecurrenceExceptions: Item["googleRecurrenceExceptions"] | null;
+  googleCancelled: boolean;
+  googlePulledAt: string | null;
+  recurrenceHold: "next-only" | null;
   tagIds: string[];
   pinnedAt: string | null;
   preArchiveGroupId: string | null;

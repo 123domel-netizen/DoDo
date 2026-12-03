@@ -19,8 +19,9 @@ import { TeamSettings } from "@/components/settings/TeamSettings";
 import { OrgSettings } from "@/components/settings/OrgSettings";
 import { AppAdminSettings } from "@/components/settings/AppAdminSettings";
 import { SyncSettings } from "@/components/settings/SyncSettings";
+import { GoogleSettings } from "@/components/settings/GoogleSettings";
 
-type SettingsTab = "view" | "org" | "contacts" | "tags" | "sync" | "admin";
+type SettingsTab = "view" | "org" | "contacts" | "tags" | "sync" | "google" | "admin";
 
 interface ToolbarProps {
   todoOpen: boolean;
@@ -104,6 +105,7 @@ export function Toolbar({ todoOpen, onToggleTodo }: ToolbarProps) {
                 { id: "contacts", label: "Kontakty" },
                 { id: "tags", label: "Tagi" },
                 ...(cloudEnabled ? [{ id: "sync" as const, label: "Sync" }] : []),
+                ...(cloudEnabled ? [{ id: "google" as const, label: "Google" }] : []),
                 ...(isAppAdmin ? [{ id: "admin" as const, label: "Admin" }] : []),
               ] as { id: SettingsTab; label: string }[]
             ).map((tab) => (
@@ -131,6 +133,8 @@ export function Toolbar({ todoOpen, onToggleTodo }: ToolbarProps) {
             <TagsSettings />
           ) : settingsTab === "admin" ? (
             <AppAdminSettings />
+          ) : settingsTab === "google" ? (
+            <GoogleSettings />
           ) : (
             <SyncSettings />
           )}

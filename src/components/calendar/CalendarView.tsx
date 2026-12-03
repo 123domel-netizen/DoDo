@@ -99,7 +99,9 @@ export function CalendarView({
 
   const items = useMemo(() => {
     const base = [
-      ...filteredItems.filter((it) => it.hasDueDate && it.showInCalendar).map(withNormalizedAllDay),
+      ...filteredItems
+        .filter((it) => it.hasDueDate && it.showInCalendar && !it.googleCancelled)
+        .map(withNormalizedAllDay),
       // Daty z Tablic zawsze w kalendarzu (nie zależą od filtra grupy).
       ...boardDateItems.map(withNormalizedAllDay),
     ];
