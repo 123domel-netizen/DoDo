@@ -81,7 +81,18 @@ async function handleCallback(url: URL): Promise<Response> {
     const email = await fetchGoogleEmail(tokens.accessToken);
     const encrypted = await encryptSecret(tokens.refreshToken);
     const now = new Date().toISOString();
+    const { data: existing } = await admin
+      .from("google_accounts")
+      .select("id, google_email")
+      .eq("user_id", row.user_id)
+      .maybeSingle();
+    let accountId = existing?.id as string | undefined;
+    if (!existing || existing.google_email !== email) {
+      if (existing) await admin.from("google_accounts").delete().eq("user_id", row.user_id);
+      accountId = crypto.randomUUID();
+    }
     const { error } = await admin.from("google_accounts").upsert({
+      id: accountId,
       user_id: row.user_id,
       google_email: email,
       refresh_token_encrypted: encrypted,

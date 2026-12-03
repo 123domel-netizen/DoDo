@@ -4,6 +4,7 @@ import type { Group, Item, Settings, TeamMember, UserTag } from "@/types";
 import type { MyOrg } from "@/lib/orgs";
 import { loadAssignableContacts } from "@/lib/contacts";
 import { filterVisibleItems, isItemDeleted, itemSupportsTodoDone, tombstoneItem } from "@/lib/items";
+import { omitGuestSyncedPatch } from "../../supabase/functions/_shared/googleSyncRules";
 import { idbStorage } from "@/lib/idbStorage";
 import { applyTheme } from "@/lib/theme";
 import {
@@ -413,7 +414,9 @@ export const useStore = create<AppState>()(
         const baseId = baseItemId(id);
         const existing = get().items[baseId];
         if (!existing || isItemDeleted(existing)) return;
-        const next = { ...existing, ...patch, updatedAt: new Date().toISOString() };
+        const allowed = omitGuestSyncedPatch(existing, patch);
+        if (!allowed) return;
+        const next = { ...existing, ...allowed, updatedAt: new Date().toISOString() };
         if (get().authUserId) {
           if (shouldUseSyncV3Mutations()) void persistItemViaSyncV3(next, "upsert");
           return;

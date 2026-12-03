@@ -126,6 +126,26 @@ describe("itemsForUpcomingEventsList", () => {
     expect(new Set(list.map((i) => i.title))).toEqual(new Set(["A", "B"]));
   });
 
+  it("zaproszenie z wiodącym _ zostaje na liście, a prawdziwe wystąpienie cyklu nie", () => {
+    const invite = makeItem({
+      id: "invite",
+      title: "Fundacja",
+      start: "2026-04-02T12:00:00.000Z",
+      end: "2026-04-02T13:00:00.000Z",
+      googleCalendarEventId: "_60q30c1g60o30e1i88s34h9g64o30c1g",
+      syncSource: "google",
+    });
+    const instance = makeItem({
+      id: "instance",
+      title: "Wystąpienie",
+      start: "2026-04-03T12:00:00.000Z",
+      end: "2026-04-03T13:00:00.000Z",
+      googleCalendarEventId: "series_20260403T120000Z",
+    });
+    const list = itemsForUpcomingEventsList([invite, instance], listFrom, listTo);
+    expect(list.map((row) => row.id)).toEqual(["invite"]);
+  });
+
   it("jednorazowe wydarzenia bez zmian", () => {
     const once = makeItem({
       id: "once",

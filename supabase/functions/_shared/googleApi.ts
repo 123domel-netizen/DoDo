@@ -1,6 +1,7 @@
 import {
   googleAllDayToIso,
   needsRemoteNextInstance,
+  readGoogleEventIdentity,
   type GEvent,
 } from "./googleSyncRules.ts";
 
@@ -109,6 +110,9 @@ type RawEvent = {
   updated?: string;
   originalStartTime?: RawWhen;
   extendedProperties?: { private?: Record<string, string> };
+  organizer?: { self?: boolean };
+  creator?: { self?: boolean };
+  attendees?: { self?: boolean; responseStatus?: string }[];
 };
 
 function whenToIso(when: RawWhen | undefined, endExclusive: RawWhen | undefined, allDay: boolean): {
@@ -133,6 +137,7 @@ export function rawEventToGEvent(raw: RawEvent): GEvent | null {
   const original = raw.originalStartTime
     ? whenToIso(raw.originalStartTime, raw.originalStartTime, Boolean(raw.originalStartTime.date))
     : null;
+  const identity = readGoogleEventIdentity(raw);
   return {
     id: raw.id,
     iCalUID: raw.iCalUID ?? null,
@@ -149,6 +154,9 @@ export function rawEventToGEvent(raw: RawEvent): GEvent | null {
     updated: raw.updated ?? null,
     private: raw.extendedProperties?.private ?? null,
     originalStart: original?.start ?? null,
+    organizerSelf: identity.organizerSelf,
+    creatorSelf: identity.creatorSelf,
+    selfResponse: identity.selfResponse,
   };
 }
 

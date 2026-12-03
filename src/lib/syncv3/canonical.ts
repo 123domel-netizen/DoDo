@@ -9,6 +9,7 @@ const UUID_RE =
 function googleIdentity(raw: Partial<Item>): Pick<
   CanonicalItem,
   | "googleOrigin"
+  | "googleGuest"
   | "googleCalendarEventId"
   | "googleIcalUid"
   | "googleRecurrence"
@@ -26,6 +27,7 @@ function googleIdentity(raw: Partial<Item>): Pick<
         : null;
   return {
     googleOrigin: origin,
+    googleGuest: raw.googleGuest === true ? true : raw.googleGuest === false ? false : null,
     googleCalendarEventId: raw.googleCalendarEventId ?? null,
     googleIcalUid: raw.googleIcalUid ?? null,
     googleRecurrence: raw.googleRecurrence ?? null,
@@ -126,6 +128,7 @@ export function canonicalToItem(c: CanonicalItem): Item {
     deadlineAt: c.deadlineAt,
     recurrence: c.recurrence,
     googleOrigin: c.googleOrigin,
+    googleGuest: c.googleGuest,
     googleCalendarEventId: c.googleCalendarEventId ?? undefined,
     googleIcalUid: c.googleIcalUid,
     googleRecurrence: c.googleRecurrence ?? undefined,
@@ -204,6 +207,7 @@ export function canonicalToSupabaseRow(
       pinnedAt: item.pinnedAt,
       groupPromptDismissed: item.groupPromptDismissed,
       googleOrigin: item.googleOrigin,
+      googleGuest: item.googleGuest,
       googleCalendarEventId: item.googleCalendarEventId,
       googleIcalUid: item.googleIcalUid,
       googleRecurrence: item.googleRecurrence,

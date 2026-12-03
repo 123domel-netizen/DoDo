@@ -4,6 +4,10 @@ import { allDayCalendarDate, normalizeAllDayRange, noonAnchorFromCalendarDate, w
 import { baseItemId } from "@/lib/itemId";
 import { nativeRecurrenceToRruleLines } from "@/lib/recurrenceRules";
 import type { GoogleRecurrenceException, Item } from "@/types";
+import {
+  googleRecurrenceSeriesId,
+  isGoogleRecurrenceInstanceId,
+} from "../../supabase/functions/_shared/googleSyncRules";
 
 /** "any" — bez filtra widoczności (np. przypomnienia, które mają działać zawsze). */
 export type ExpandScope = "calendar" | "todo" | "any";
@@ -23,15 +27,13 @@ export function hasRecurrence(item: Item): boolean {
 }
 
 export function isGoogleInstanceCopy(item: Item): boolean {
-  return Boolean(item.googleCalendarEventId?.includes("_"));
+  return isGoogleRecurrenceInstanceId(item.googleCalendarEventId);
 }
 
 export function recurringSeriesId(item: Item): string | null {
   if (item.googleRecurringSeriesId) return item.googleRecurringSeriesId;
   if (hasRecurrence(item) && item.googleCalendarEventId) return item.googleCalendarEventId;
-  const id = item.googleCalendarEventId;
-  if (id?.includes("_")) return id.split("_")[0] ?? null;
-  return null;
+  return googleRecurrenceSeriesId(item.googleCalendarEventId);
 }
 
 export function seriesKey(item: Item): string {

@@ -51,6 +51,7 @@ export interface CanonicalItem {
   deadlineAt: string | null;
   recurrence: Item["recurrence"];
   googleOrigin: "dodo" | "google" | null;
+  googleGuest: boolean | null;
   googleCalendarEventId: string | null;
   googleIcalUid: string | null;
   googleRecurrence: string[] | null;

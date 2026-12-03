@@ -11,6 +11,7 @@ import {
   setupWatch,
 } from "./googleApi.ts";
 import {
+  blockUntrustedGoogleWrite,
   buildBody,
   dodoGoogleEventId,
   gateAutomaticRun,
@@ -18,11 +19,14 @@ import {
   outboundNeeded,
   planAfterRruleRejected,
   planPush,
+  PRIMARY_CALENDAR_ID,
   pullPass,
   verificationFailed,
   webhookAuthorized,
   RUN_NEW_BUDGET,
   type GEvent,
+  type GoogleEventIgnore,
+  type OwnershipKind,
   type PushLookup,
   type SyncItem,
   type SyncLink,
@@ -103,10 +107,16 @@ function rowToItem(row: ItemRow): SyncItem {
     googleIcalUid: (payload.googleIcalUid as string | null) ?? null,
     googleCancelled: Boolean(payload.googleCancelled),
     googlePulledAt: (payload.googlePulledAt as string | null) ?? null,
+    googleGuest: payload.googleGuest === true ? true : payload.googleGuest === false ? false : null,
     recurrenceHold: payload.recurrenceHold === "next-only" ? "next-only" : null,
     updatedAt: row.updated_at,
     exceptions: (payload.googleRecurrenceExceptions as SyncItem["exceptions"]) ?? [],
   };
+}
+
+function ownershipKind(value: unknown): OwnershipKind | null {
+  if (value === "owner" || value === "guest" || value === "dodo-origin") return value;
+  return null;
 }
 
 function linkFromRow(row: Record<string, unknown>): SyncLink {
@@ -118,6 +128,12 @@ function linkFromRow(row: Record<string, unknown>): SyncLink {
     origin: row.origin === "google" ? "google" : "dodo",
     lastPushedAt: (row.last_pushed_at as string | null) ?? null,
     lastPulledAt: (row.last_pulled_at as string | null) ?? null,
+    googleAccountId: (row.google_account_id as string | null) ?? null,
+    calendarId: (row.external_calendar_id as string | null) || PRIMARY_CALENDAR_ID,
+    ownershipKind: ownershipKind(row.ownership_kind),
+    organizerSelf: typeof row.organizer_self === "boolean" ? row.organizer_self : null,
+    attendeeResponseStatus: (row.attendee_response_status as string | null) ?? null,
+    hiddenAt: (row.hidden_at as string | null) ?? null,
   };
 }
 
@@ -126,6 +142,7 @@ async function loadBundle(admin: Db, userId: string): Promise<{
   payloads: Map<string, Record<string, unknown>>;
   shows: Map<string, boolean>;
   sync: StateRow | null;
+  accountId: string | null;
 }> {
   const { data: items } = await admin
     .from("items")
@@ -142,6 +159,24 @@ async function loadBundle(admin: Db, userId: string): Promise<{
     .select("*")
     .eq("user_id", userId)
     .maybeSingle();
+  const { data: account } = await admin
+    .from("google_accounts")
+    .select("id")
+    .eq("user_id", userId)
+    .maybeSingle();
+  const accountId = (account?.id as string | undefined) ?? null;
+  const ignoreQuery = accountId
+    ? await admin
+      .from("google_event_ignores")
+      .select("google_account_id, calendar_id, external_id")
+      .eq("google_account_id", accountId)
+    : { data: [], error: null };
+  if (ignoreQuery.error) throw new Error(ignoreQuery.error.message);
+  const ignores: GoogleEventIgnore[] = ((ignoreQuery.data ?? []) as Record<string, unknown>[]).map((row) => ({
+    googleAccountId: String(row.google_account_id),
+    calendarId: String(row.calendar_id),
+    externalId: String(row.external_id),
+  }));
   const payloads = new Map<string, Record<string, unknown>>();
   const shows = new Map<string, boolean>();
   const syncItems: SyncItem[] = [];
@@ -154,10 +189,12 @@ async function loadBundle(admin: Db, userId: string): Promise<{
     state: {
       items: syncItems,
       links: ((links ?? []) as Record<string, unknown>[]).map(linkFromRow),
+      ignores,
     },
     payloads,
     shows,
     sync: (sync as StateRow | null) ?? null,
+    accountId,
   };
 }
 
@@ -250,6 +287,7 @@ function signature(item: SyncItem): string {
     cancelled: item.googleCancelled,
     pulled: item.googlePulledAt,
     hold: item.recurrenceHold,
+    guest: item.googleGuest,
     exceptions: item.exceptions,
     recurrence: item.nativeRecurrence,
   });
@@ -279,6 +317,7 @@ async function writeItem(
     googleOrigin: item.googleOrigin,
     googleCancelled: item.googleCancelled,
     googlePulledAt: item.googlePulledAt,
+    googleGuest: item.googleGuest,
     recurrenceHold: item.recurrenceHold,
     syncSource: item.googleOrigin === "google" ? "google" : null,
   };
@@ -309,22 +348,44 @@ async function writeItem(
   if (error) throw new Error(error.message);
 }
 
-async function writeLink(admin: Db, userId: string, link: SyncLink, hold: SyncItem["recurrenceHold"]): Promise<void> {
+async function writeLink(
+  admin: Db,
+  userId: string,
+  link: SyncLink,
+  hold: SyncItem["recurrenceHold"],
+  accountId: string | null,
+): Promise<void> {
   const { error } = await admin.from("item_external_links").upsert({
     user_id: userId,
     item_id: link.itemId,
     provider: "google_calendar",
     external_id: link.externalId,
-    external_calendar_id: "primary",
+    external_calendar_id: link.calendarId || PRIMARY_CALENDAR_ID,
     etag: link.etag,
     ical_uid: link.icalUid,
     origin: link.origin,
     recurrence_hold: hold,
     last_pushed_at: link.lastPushedAt,
     last_pulled_at: link.lastPulledAt,
+    google_account_id: link.googleAccountId ?? accountId,
+    organizer_self: link.organizerSelf,
+    ownership_kind: link.ownershipKind,
+    attendee_response_status: link.attendeeResponseStatus,
+    hidden_at: link.hiddenAt,
     updated_at: new Date().toISOString(),
   }, { onConflict: "user_id,item_id,provider" });
   if (error) throw new Error(error.message);
+}
+
+function logOwnershipBlock(itemId: string, link: SyncLink | null, item: SyncItem): void {
+  const blocked = blockUntrustedGoogleWrite(item, link);
+  if (blocked?.reason === "ownership-unknown") {
+    console.warn(JSON.stringify({
+      googleSync: "ownership-unknown",
+      itemId,
+      externalId: link?.externalId ?? item.googleCalendarEventId,
+    }));
+  }
 }
 
 async function journal(admin: Db, userId: string, runId: string, kind: "item" | "event", ids: { itemId?: string; externalId?: string }): Promise<void> {
@@ -497,6 +558,22 @@ export async function googleStatus(admin: Db, userId: string) {
   };
 }
 
+/**
+ * Czyści tylko kursor incremental sync.
+ * Nie rusza google_accounts, tokenów OAuth ani google_event_ignores.
+ * Następny przebieg czyta pełne okno timeMin/timeMax.
+ */
+export async function resetGoogleSyncCursor(admin: Db, userId: string): Promise<void> {
+  const { error } = await admin.from("google_sync_state").update({
+    calendar_sync_token: null,
+    page_token: null,
+    full_sync_time_min: null,
+    full_sync_time_max: null,
+    updated_at: new Date().toISOString(),
+  }).eq("user_id", userId);
+  if (error) throw new Error(error.message);
+}
+
 export async function disconnectGoogle(admin: Db, userId: string): Promise<void> {
   await admin.from("item_external_links").delete().eq("user_id", userId).eq("provider", "google_calendar");
   await admin.from("google_sync_journal").delete().eq("user_id", userId);
@@ -535,7 +612,13 @@ export async function runGoogleSync(
     const now = new Date().toISOString();
     const listed = await listForState(token, loaded.sync);
     const events = await fillNextInstances(token, listed.events, now);
-    const window = { now, windowStart: listed.timeMin, windowEnd: listed.timeMax };
+    const window = {
+      now,
+      windowStart: listed.timeMin,
+      windowEnd: listed.timeMax,
+      googleAccountId: loaded.accountId,
+      calendarId: PRIMARY_CALENDAR_ID,
+    };
     const pass = pullPass(loaded.state, events, window, { budget: RUN_NEW_BUDGET });
     const posts = countPosts(pass.state);
     if (pass.hardStop) {
@@ -586,7 +669,7 @@ export async function runGoogleSync(
     }
     for (const link of pass.state.links) {
       const item = pass.state.items.find((it) => it.id === link.itemId);
-      await writeLink(admin, userId, link, item?.recurrenceHold ?? null);
+      await writeLink(admin, userId, link, item?.recurrenceHold ?? null, loaded.accountId);
     }
 
     let createdEvents = 0;
@@ -596,12 +679,17 @@ export async function runGoogleSync(
       if (createdItems + createdEvents >= RUN_NEW_BUDGET) break;
       if (item.deletedAt || item.type !== "event" || item.recurrenceHold === "next-only") continue;
       if (item.googleOrigin === "google" && linksByItem.has(item.id)) {
-        const ev = events.find((e) => e.id === item.googleCalendarEventId);
-        if (ev && !ev.private?.dodoItemId) {
-          await mutateEvent(token, "PATCH", ev.id, buildBody(item, undefined, "patch", null, ev.private ?? {}));
+        const link = linksByItem.get(item.id) ?? null;
+        logOwnershipBlock(item.id, link, item);
+        if (link?.ownershipKind === "owner") {
+          const ev = events.find((e) => e.id === item.googleCalendarEventId);
+          if (ev && !ev.private?.dodoItemId) {
+            await mutateEvent(token, "PATCH", ev.id, buildBody(item, undefined, "patch", null, ev.private ?? {}));
+          }
         }
         continue;
       }
+      logOwnershipBlock(item.id, linksByItem.get(item.id) ?? null, item);
       if (!outboundNeeded(item, linksByItem.get(item.id) ?? null)) continue;
       const lookup = await lookupFor(token, item, linksByItem.get(item.id) ?? null);
       const result = await applyPush(token, item, lookup);
@@ -616,7 +704,7 @@ export async function runGoogleSync(
       if (result.type === "write") {
         const saved = { ...result.link, etag: result.etag, lastPushedAt: now };
         linksByItem.set(item.id, saved);
-        await writeLink(admin, userId, saved, item.recurrenceHold);
+        await writeLink(admin, userId, saved, item.recurrenceHold, loaded.accountId);
         if (result.created) {
           createdEvents += 1;
           await journal(admin, userId, runId, "event", { externalId: result.externalId, itemId: item.id });
@@ -775,6 +863,7 @@ export async function pushGoogleItems(admin: Db, userId: string, itemIds: string
       const item = loaded.state.items.find((it) => it.id === id);
       if (!item) continue;
       const link = loaded.state.links.find((l) => l.itemId === id) ?? null;
+      logOwnershipBlock(item.id, link, item);
       if (!outboundNeeded(item, link)) continue;
       const lookup = await lookupFor(token, item, link);
       const result = await applyPush(token, item, lookup);
@@ -783,7 +872,7 @@ export async function pushGoogleItems(admin: Db, userId: string, itemIds: string
         return { ...emptyReport(false, result.reason), hardStop: result.type === "hard-stop" ? result.reason : null };
       }
       if (result.type === "write") {
-        await writeLink(admin, userId, { ...result.link, etag: result.etag, lastPushedAt: new Date().toISOString() }, item.recurrenceHold);
+        await writeLink(admin, userId, { ...result.link, etag: result.etag, lastPushedAt: new Date().toISOString() }, item.recurrenceHold, loaded.accountId);
         if (result.created) {
           createdEvents += 1;
           await journal(admin, userId, runId, "event", { externalId: result.externalId, itemId: item.id });
