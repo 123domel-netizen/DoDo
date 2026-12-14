@@ -228,32 +228,24 @@ async function accessToken(admin: Db, userId: string): Promise<string> {
     await invalidateGoogleConnection(admin, userId);
     throw new Error("reconnect_required");
   }
-  try {
-    const expiresAt = data.access_token_expires_at
-      ? new Date(data.access_token_expires_at as string).getTime()
-      : 0;
-    if (
-      data.access_token &&
-      classifyStoredSecret(data.access_token as string) === "current" &&
-      expiresAt > Date.now() + 60_000
-    ) {
-      return await openStoredSecret(data.access_token as string);
-    }
-    const refresh = await openStoredSecret(data.refresh_token_encrypted as string);
-    const next = await refreshAccessToken(refresh);
-    await admin.from("google_accounts").update({
-      access_token: await encryptSecret(next.accessToken),
-      access_token_expires_at: next.expiresAt,
-      updated_at: new Date().toISOString(),
-    }).eq("user_id", userId);
-    return next.accessToken;
-  } catch (error) {
-    if (error instanceof Error && error.message === "reconnect_required") {
-      await invalidateGoogleConnection(admin, userId);
-      throw error;
-    }
-    throw error;
+  const expiresAt = data.access_token_expires_at
+    ? new Date(data.access_token_expires_at as string).getTime()
+    : 0;
+  if (
+    data.access_token &&
+    classifyStoredSecret(data.access_token as string) === "current" &&
+    expiresAt > Date.now() + 60_000
+  ) {
+    return await openStoredSecret(data.access_token as string);
   }
+  const refresh = await openStoredSecret(data.refresh_token_encrypted as string);
+  const next = await refreshAccessToken(refresh);
+  await admin.from("google_accounts").update({
+    access_token: await encryptSecret(next.accessToken),
+    access_token_expires_at: next.expiresAt,
+    updated_at: new Date().toISOString(),
+  }).eq("user_id", userId);
+  return next.accessToken;
 }
 
 async function acquireLock(admin: Db, userId: string, runId: string): Promise<boolean> {
@@ -777,10 +769,11 @@ export async function runGoogleSync(
     };
   } catch (error) {
     const message = redactSecrets(error instanceof Error ? error.message : String(error));
+    const stop = message === "reconnect_required" ? "reconnect_required" : "error";
     await admin.from("google_sync_state").upsert({
       user_id: userId,
       last_sync_error: message,
-      last_run_stop: "error",
+      last_run_stop: stop,
       cron_enabled: false,
       updated_at: new Date().toISOString(),
     });
@@ -790,7 +783,7 @@ export async function runGoogleSync(
     } catch {
       /* konto mogło paść razem z przebiegiem */
     }
-    return { ...emptyReport(false, "error"), preview: mode === "preview" };
+    return { ...emptyReport(false, stop), preview: mode === "preview" };
   } finally {
     await releaseLock(admin, userId, runId);
   }
@@ -883,12 +876,15 @@ export async function pushGoogleItems(admin: Db, userId: string, itemIds: string
     return { ...emptyReport(true, null), createdEvents };
   } catch (error) {
     const message = redactSecrets(error instanceof Error ? error.message : String(error));
+    const stop = message === "reconnect_required" ? "reconnect_required" : "error";
     await admin.from("google_sync_state").upsert({
       user_id: userId,
       last_sync_error: message,
+      last_run_stop: stop,
+      cron_enabled: false,
       updated_at: new Date().toISOString(),
     });
-    return { ...emptyReport(false, "error") };
+    return { ...emptyReport(false, stop) };
   } finally {
     await releaseLock(admin, userId, runId);
   }

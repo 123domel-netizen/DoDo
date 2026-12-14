@@ -1,3 +1,4 @@
+import { isRevokedGoogleGrant } from "./googleToken.ts";
 import {
   googleAllDayToIso,
   needsRemoteNextInstance,
@@ -53,7 +54,11 @@ export async function refreshAccessToken(refreshToken: string): Promise<{
     headers: { "content-type": "application/x-www-form-urlencoded" },
     body,
   });
-  if (!res.ok) throw new GoogleHttpError(await res.text(), res.status);
+  if (!res.ok) {
+    const text = await res.text();
+    if (isRevokedGoogleGrant(res.status, text)) throw new Error("reconnect_required");
+    throw new GoogleHttpError(text, res.status);
+  }
   const json = await res.json();
   return {
     accessToken: json.access_token as string,

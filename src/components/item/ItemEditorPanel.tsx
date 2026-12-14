@@ -1261,14 +1261,14 @@ function ChecklistEditor({
       {checklist.length > 0 && (
         <div className="space-y-1">
           {checklist.map((c, index) => (
-            <div key={c.id} className="group flex items-center gap-2">
+            <div key={c.id} className="group flex items-center gap-2 pr-1">
               <input
                 type="checkbox"
                 checked={c.done}
                 onChange={(e) =>
                   onChange(checklist.map((x) => (x.id === c.id ? { ...x, done: e.target.checked } : x)))
                 }
-                className="h-3.5 w-3.5 accent-accent"
+                className="h-4 w-4 shrink-0 accent-accent"
               />
               <input
                 ref={(el) => {
@@ -1301,10 +1301,12 @@ function ChecklistEditor({
                 }
               />
               <button
+                type="button"
                 onClick={() => onChange(checklist.filter((x) => x.id !== c.id))}
-                className="text-ink-faint opacity-0 transition group-hover:opacity-100 hover:text-ink"
+                className="flex min-h-9 min-w-9 shrink-0 items-center justify-center text-ink-faint opacity-0 transition group-hover:opacity-100 hover:text-ink"
+                aria-label="Usuń punkt"
               >
-                <X size={13} />
+                <X size={14} />
               </button>
             </div>
           ))}
@@ -1370,12 +1372,12 @@ function ChecklistAssigneePicker({
     : "Nieprzypisane";
 
   return (
-    <div className="relative shrink-0" ref={wrapRef}>
+    <div className="relative mr-2 shrink-0" ref={wrapRef}>
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
         title={displayName}
-        className={`max-w-[6rem] truncate rounded-full border px-2 py-0.5 text-[10px] font-medium transition ${
+        className={`inline-flex min-h-9 max-w-[7.5rem] items-center justify-center truncate rounded-full border px-3 text-xs font-medium transition ${
           assigned
             ? "border-accent/40 bg-accent/10 text-accent-soft"
             : "border-line bg-surface-raised text-ink-faint"
@@ -1384,14 +1386,14 @@ function ChecklistAssigneePicker({
         {assigned ? displayName : "Nieprzyp."}
       </button>
       {open && (
-        <div className="absolute right-0 top-full z-40 mt-1 min-w-[10rem] max-w-[min(11rem,calc(100vw-2rem))] rounded-lg border border-line bg-surface-overlay py-1 shadow-pop">
+        <div className="absolute right-0 top-full z-40 mt-1 min-w-[11rem] max-w-[min(14rem,calc(100vw-2rem))] rounded-lg border border-line bg-surface-overlay py-1 shadow-pop">
           <button
             type="button"
             onClick={() => {
               onChange(null);
               setOpen(false);
             }}
-            className={`block w-full px-3 py-1.5 text-left text-xs transition hover:bg-surface-raised ${
+            className={`block w-full px-3 py-2.5 text-left text-sm transition hover:bg-surface-raised ${
               !assignedUserId ? "text-accent-soft" : "text-ink-light"
             }`}
           >
@@ -1405,7 +1407,7 @@ function ChecklistAssigneePicker({
                 onChange(a.userId);
                 setOpen(false);
               }}
-              className={`flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs transition hover:bg-surface-raised ${
+              className={`flex w-full items-center gap-2 px-3 py-2.5 text-left text-sm transition hover:bg-surface-raised ${
                 assignedUserId === a.userId ? "text-accent-soft" : "text-ink"
               }`}
             >
