@@ -41,6 +41,12 @@ export function decodeAes256Key(raw: string): Uint8Array {
   return bytes;
 }
 
+/** Google cofnął albo wygasił refresh token. Trzeba przejść zgodę od nowa. */
+export function isRevokedGoogleGrant(status: number, body: string): boolean {
+  if (status !== 400 && status !== 401) return false;
+  return /invalid_grant/i.test(body);
+}
+
 /** Usuwa materiał tokenów z tekstu, zanim trafi do logu albo odpowiedzi. */
 export function redactSecrets(message: string): string {
   return message

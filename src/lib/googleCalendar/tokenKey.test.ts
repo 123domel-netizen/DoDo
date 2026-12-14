@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   classifyStoredSecret,
   decodeAes256Key,
+  isRevokedGoogleGrant,
   redactSecrets,
 } from "../../../supabase/functions/_shared/googleToken";
 
@@ -20,6 +21,14 @@ describe("klucz i redakcja tokenów Google", () => {
     const iv = Buffer.alloc(12, 3).toString("base64");
     const body = Buffer.alloc(16, 9).toString("base64");
     expect(classifyStoredSecret(`${iv}.${body}`)).toBe("current");
+  });
+
+  it("rozpoznaje cofnięty refresh token Google", () => {
+    const body = '{ "error": "invalid_grant", "error_description": "Token has been expired or revoked." }';
+    expect(isRevokedGoogleGrant(400, body)).toBe(true);
+    expect(isRevokedGoogleGrant(401, body)).toBe(true);
+    expect(isRevokedGoogleGrant(400, "invalid_client")).toBe(false);
+    expect(isRevokedGoogleGrant(500, body)).toBe(false);
   });
 
   it("wycina access token i refresh token z tekstu błędu", () => {

@@ -115,6 +115,7 @@ async function handleCallback(url: URL): Promise<Response> {
       cron_enabled: false,
       verify_passed: false,
       last_sync_error: null,
+      last_run_stop: null,
       updated_at: now,
     });
     return Response.redirect(appUrl("connected"), 302);

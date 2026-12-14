@@ -19,8 +19,17 @@ function line(label: string, value: string) {
   );
 }
 
+function needsReconnect(error: string | null | undefined): boolean {
+  if (!error) return false;
+  return error === "reconnect_required" || /invalid_grant/i.test(error);
+}
+
 function reportText(report: GoogleSyncReport): string {
   if (report.stop === "sync_busy") return "Synchronizacja już trwa.";
+  if (report.stop === "reconnect_required") {
+    return "Połączenie Google wygasło. Połącz konto ponownie. Wydarzenia nie zostały usunięte.";
+  }
+  if (report.stop === "error") return "Synchronizacja nie powiodła się. Szczegół jest przy błędzie.";
   if (report.stop === "pause") {
     return `Za dużo nowych pozycji naraz (${report.createdItems} z Google, ${report.createdEvents} do Google). Uruchom ręcznie.`;
   }
@@ -98,33 +107,54 @@ export function GoogleSettings() {
         {status?.lastSyncError
           ? line(
               "błąd",
-              status.lastSyncError === "reconnect_required"
+              needsReconnect(status.lastSyncError)
                 ? "Połącz konto Google ponownie. Wydarzenia zostały."
                 : status.lastSyncError,
             )
           : null}
-        {status?.stop ? line("stop", status.stop) : null}
+        {status?.stop && status.stop !== "reconnect_required" && status.stop !== "error"
+          ? line("stop", status.stop)
+          : null}
       </div>
       {message && <p className="text-[11px] leading-snug text-ink">{message}</p>}
       <div className="flex flex-wrap gap-2">
         {status?.connected ? (
           <>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => void run(previewGoogleSync)}
-              className="rounded-md border border-line px-2 py-1 text-xs text-ink-light transition hover:text-ink disabled:opacity-50"
-            >
-              Podgląd
-            </button>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => void run(executeGoogleSync)}
-              className="rounded-md bg-accent px-2 py-1 text-xs font-medium text-white disabled:opacity-50"
-            >
-              Synchronizuj
-            </button>
+            {needsReconnect(status.lastSyncError) ? (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  setBusy(true);
+                  void startGoogleConnect().catch((error: unknown) => {
+                    setMessage(error instanceof Error ? error.message : "Nie udało się połączyć");
+                    setBusy(false);
+                  });
+                }}
+                className="rounded-md bg-accent px-2 py-1 text-xs font-medium text-white disabled:opacity-50"
+              >
+                Połącz ponownie
+              </button>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void run(previewGoogleSync)}
+                  className="rounded-md border border-line px-2 py-1 text-xs text-ink-light transition hover:text-ink disabled:opacity-50"
+                >
+                  Podgląd
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void run(executeGoogleSync)}
+                  className="rounded-md bg-accent px-2 py-1 text-xs font-medium text-white disabled:opacity-50"
+                >
+                  Synchronizuj
+                </button>
+              </>
+            )}
             <button
               type="button"
               disabled={busy}
