@@ -116,6 +116,12 @@ export function GoogleSettings() {
           ? line("stop", status.stop)
           : null}
       </div>
+      {needsReconnect(status?.lastSyncError) && (
+        <p className="text-[11px] leading-snug text-ink">
+          Połączenie Google wygasło. Wybierz Połącz ponownie i użyj tego samego konta.
+          Nie klikaj Rozłącz: wydarzenia zostają w Google, ale DoDo traci ich powiązania.
+        </p>
+      )}
       {message && <p className="text-[11px] leading-snug text-ink">{message}</p>}
       <div className="flex flex-wrap gap-2">
         {status?.connected ? (
@@ -162,12 +168,17 @@ export function GoogleSettings() {
                 setBusy(true);
                 void disconnectGoogle()
                   .then(() => refresh())
-                  .then(() => setMessage("Rozłączone. Wydarzenia w Google zostały na swoim miejscu."))
+                  .then(() =>
+                    setMessage(
+                      "Rozłączone. Wydarzenia zostały w Google. Powiązania w DoDo zostały usunięte.",
+                    ),
+                  )
                   .catch((error: unknown) =>
                     setMessage(error instanceof Error ? error.message : "Nie udało się rozłączyć"),
                   )
                   .finally(() => setBusy(false));
               }}
+              title="Zostawia wydarzenia w Google i usuwa ich powiązania w DoDo"
               className="rounded-md border border-line px-2 py-1 text-xs text-ink-light transition hover:text-ink disabled:opacity-50"
             >
               Rozłącz
@@ -190,6 +201,11 @@ export function GoogleSettings() {
           </button>
         )}
       </div>
+      {status?.connected && (
+        <p className="text-[11px] leading-snug text-ink-faint">
+          Rozłącz zostawia wydarzenia w Google i usuwa ich powiązania w DoDo.
+        </p>
+      )}
     </div>
   );
 }

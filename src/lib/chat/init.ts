@@ -33,6 +33,7 @@ import {
   getNeedsChatCatchUp,
   handleConversationRealtimeUpdate,
   installChatCatchUpDomListeners,
+  reconcileConversationMessages,
   noteChatMessageInsert,
   noteChatRealtimeStatus,
   noteOverviewApplied,
@@ -46,6 +47,7 @@ import {
   enqueuePingFromRow,
   type ChatPingRow,
 } from "@/lib/chat/pingAlerts";
+import { chatPushHintFromPayload } from "@/lib/chat/pushHint";
 import { hasActivePushSubscription, showLocalNotification, syncExistingPushSubscription } from "@/lib/push";
 import { useChatStore, switchChatPersistUser } from "@/lib/chat/store";
 import { mergeMessages } from "@/lib/chat/feed";
@@ -1427,9 +1429,22 @@ export async function setChannelPublic(
 // Realtime
 // ---------------------------------------------------------------------------
 
+function incomingAlreadySeen(msg: ChatMessage): boolean {
+  const st = useChatStore.getState();
+  if ((st.messagesByConv[msg.conversationId] ?? []).some((m) => m.id === msg.id)) return true;
+  if (
+    st.focusFeed?.conversationId === msg.conversationId &&
+    st.focusFeed.messages.some((m) => m.id === msg.id)
+  ) {
+    return true;
+  }
+  return st.overview.find((c) => c.id === msg.conversationId)?.lastMessage?.id === msg.id;
+}
+
 function handleIncomingMessage(msg: ChatMessage) {
   const st = useChatStore.getState();
   const visible = documentVisible();
+  const seen = incomingAlreadySeen(msg);
   // Zawsze zapisz wiadomość w feedzie (również komentarze Tablic — osadzone
   // ConversationView czyta z messagesByConv); overview jej nie zawiera.
   const known = st.applyIncomingMessage(msg, visible);
@@ -1442,10 +1457,10 @@ function handleIncomingMessage(msg: ChatMessage) {
     return;
   }
   if (!known) {
-    void handleUnknownConversationMessage(msg);
+    if (!seen) void handleUnknownConversationMessage(msg);
     return;
   }
-  finishIncomingMessage(msg, visible);
+  if (!seen) finishIncomingMessage(msg, visible);
 }
 
 /**
@@ -1849,6 +1864,70 @@ async function handleChatUser(userId: string | null) {
   void syncExistingPushSubscription();
 }
 
+const PUSH_INGEST_MS = 200;
+const pushIngestTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+/**
+ * Push już dotarł do systemu. Dociągnij tylko nowe wiersze tej rozmowy,
+ * bez odświeżania całej listy czatu.
+ */
+export function notePushedChatMessage(conversationId: string, messageId: string | null): void {
+  const prev = pushIngestTimers.get(conversationId);
+  if (prev) clearTimeout(prev);
+  pushIngestTimers.set(
+    conversationId,
+    setTimeout(() => {
+      pushIngestTimers.delete(conversationId);
+      void ingestPushedChatMessage(conversationId, messageId);
+    }, PUSH_INGEST_MS),
+  );
+}
+
+async function ingestPushedChatMessage(
+  conversationId: string,
+  messageId: string | null,
+): Promise<void> {
+  if (!api.chatAvailable() || !currentUserId) return;
+  const st = useChatStore.getState();
+  if (messageId) {
+    const inFeed = (st.messagesByConv[conversationId] ?? []).some((m) => m.id === messageId);
+    const inFocus =
+      st.focusFeed?.conversationId === conversationId &&
+      st.focusFeed.messages.some((m) => m.id === messageId);
+    if (inFeed || inFocus) return;
+  }
+  const feedLoaded = (st.messagesByConv[conversationId] ?? []).length > 0;
+  const active = st.activeConversationId === conversationId;
+  if (feedLoaded || active) {
+    await reconcileConversationMessages(conversationId);
+    return;
+  }
+  const entry = st.overview.find((c) => c.id === conversationId);
+  const cursor = entry?.lastMessage
+    ? { createdAt: entry.lastMessage.createdAt, id: entry.lastMessage.id }
+    : null;
+  if (cursor) {
+    const { messages, ok } = await api.fetchNewerMessages(conversationId, cursor, 15);
+    if (!ok) return;
+    applyPushedMessages(messages);
+    return;
+  }
+  if (!messageId) return;
+  const msg = await api.fetchMessageById(messageId);
+  if (msg && msg.conversationId === conversationId) applyPushedMessages([msg]);
+}
+
+/** Sam wpis na listę. Dźwięk zostaje przy powiadomieniu systemu, bez drugiej syreny. */
+function applyPushedMessages(messages: ChatMessage[]): void {
+  const visible = documentVisible();
+  let unknown = false;
+  for (const msg of messages) {
+    const known = useChatStore.getState().applyIncomingMessage(msg, visible);
+    if (!known) unknown = true;
+  }
+  if (unknown) scheduleOverviewRefresh();
+}
+
 export function initChat() {
   if (booted) return;
   booted = true;
@@ -1876,6 +1955,20 @@ export function initChat() {
   });
 
   if (typeof window !== "undefined") {
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.addEventListener("message", (event: MessageEvent) => {
+        const data = event.data as {
+          type?: string;
+          conversationId?: unknown;
+          messageId?: unknown;
+          url?: unknown;
+        } | null;
+        if (data?.type !== "chat-push") return;
+        const hint = chatPushHintFromPayload(data);
+        if (!hint) return;
+        notePushedChatMessage(hint.conversationId, hint.messageId);
+      });
+    }
     window.addEventListener("online", () => {
       void flushOutbox();
       if (currentUserId) {

@@ -219,6 +219,13 @@ describe("applyMessageToOverview", () => {
     expect(overview[0].lastMessageAt).toBe("2026-07-17T10:00:00.000Z");
   });
 
+  it("drugie zastosowanie tej samej wiadomości nie podbija unread", () => {
+    const incoming = msg({ authorUserId: "other", createdAt: "2026-07-17T10:00:00.000Z" });
+    const first = applyMessageToOverview([entry({})], incoming, base);
+    const second = applyMessageToOverview(first.overview, incoming, base);
+    expect(second.overview[0].unreadCount).toBe(1);
+  });
+
   it("nieznana rozmowa → known=false", () => {
     const incoming = msg({ conversationId: "nieznana" });
     const { known } = applyMessageToOverview([entry({})], incoming, base);

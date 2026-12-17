@@ -236,6 +236,9 @@ Deno.serve(async (req) => {
         ? `/#/tablice/${board.boardId}/${board.topicId}`
         : `/#/czat/${conv.id}`,
       tag: board ? `board-${board.topicId}` : `chat-${conv.id}`,
+      ...(board
+        ? {}
+        : { conversationId: conv.id as string, messageId: msg.id as string }),
     });
   };
 

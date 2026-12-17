@@ -168,7 +168,10 @@ export function applyMessageToOverview(
   let unread = entry.unreadCount;
   const activeVisible =
     opts.activeConversationId === msg.conversationId && opts.documentVisible;
-  if (
+  const alreadyCounted = entry.lastMessage?.id === msg.id;
+  if (alreadyCounted) {
+    unread = entry.unreadCount;
+  } else if (
     !isThreadReply &&
     !msg.deletedAt &&
     msg.authorUserId !== opts.myUserId &&
