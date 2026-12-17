@@ -1,5 +1,7 @@
 /// <reference lib="webworker" />
 
+import { chatPushHintFromPayload } from "./lib/chat/pushHint";
+
 declare const self: ServiceWorkerGlobalScope & {
   __WB_MANIFEST: { url: string; revision: string | null }[];
 };
@@ -103,21 +105,40 @@ self.addEventListener("push", (event: PushEvent) => {
   }
   const title = data.title ?? "Przypomnienie";
   const isPing = Boolean(data.ping);
+  const hint = chatPushHintFromPayload(data);
   event.waitUntil(
-    self.registration.showNotification(title, {
-      body: data.body ?? "",
-      icon: "/icon-192.png",
-      badge: "/icon-192.png",
-      vibrate: isPing ? [200, 100, 200, 100, 400] : [40, 60, 40],
-      requireInteraction: isPing,
-      ...(isPing
-        ? { actions: [{ action: "open", title: "Otwórz rozmowę" }] }
-        : {}),
-      ...(data.tag ? { tag: data.tag, renotify: true } : {}),
-      data: { url: data.url ?? "/" },
-    }),
+    Promise.all([
+      self.registration.showNotification(title, {
+        body: data.body ?? "",
+        icon: "/icon-192.png",
+        badge: "/icon-192.png",
+        vibrate: isPing ? [200, 100, 200, 100, 400] : [40, 60, 40],
+        requireInteraction: isPing,
+        ...(isPing
+          ? { actions: [{ action: "open", title: "Otwórz rozmowę" }] }
+          : {}),
+        ...(data.tag ? { tag: data.tag, renotify: true } : {}),
+        data: { url: data.url ?? "/" },
+      }),
+      hint ? notifyOpenChatClients(hint) : Promise.resolve(),
+    ]),
   );
 });
+
+/** To samo zdarzenie, które pokazuje toast, budzi otwarte okno jednym dociągnięciem. */
+function notifyOpenChatClients(hint: { conversationId: string; messageId: string | null }) {
+  return self.clients
+    .matchAll({ type: "window", includeUncontrolled: true })
+    .then((clients) => {
+      for (const client of clients) {
+        client.postMessage({
+          type: "chat-push",
+          conversationId: hint.conversationId,
+          messageId: hint.messageId,
+        });
+      }
+    });
+}
 
 self.addEventListener("notificationclick", (event: NotificationEvent) => {
   event.notification.close();
